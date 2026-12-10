@@ -14,6 +14,16 @@ RUN apt-get update && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
+COPY docker/certs/ /tmp/extra-certs/
+RUN find /tmp/extra-certs -maxdepth 1 -name '*.crt' -exec cp {} /usr/local/share/ca-certificates/ \; && \
+    update-ca-certificates && \
+    rm -rf /tmp/extra-certs
+
+ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+ENV REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
+ENV PIP_CERT=/etc/ssl/certs/ca-certificates.crt
+ENV UV_NATIVE_TLS=true
+
 COPY --from=ghcr.io/astral-sh/uv:0.9.1 /uv /uvx /usr/local/bin/
 
 WORKDIR /opt/workspace

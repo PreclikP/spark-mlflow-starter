@@ -1,0 +1,15 @@
+.git
+.venv
+.pytest_cache
+.ruff_cache
+.mypy_cache
+.ipynb_checkpoints
+__pycache__
+.env
+.envrc
+data/*.parquet
+data/seed_manifest.json
+reports/*.html
+logs
+mlruns
+mlartifacts

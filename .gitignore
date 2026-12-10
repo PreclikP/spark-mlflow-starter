@@ -20,6 +20,8 @@ htmlcov/
 # Local secrets & environment configuration
 .env
 .envrc
+docker/certs/*.crt
+docker/certs/*.pem
 
 # Generated datasets, local Feast artifacts & MLflow tracking logs
 data/*
