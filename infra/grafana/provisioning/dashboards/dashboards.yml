@@ -1,0 +1,13 @@
+apiVersion: 1
+
+providers:
+  - name: MLOps Monitoring Dashboards
+    orgId: 1
+    folder: MLOps Monitoring
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 10
+    allowUiUpdates: true
+    options:
+      path: /var/lib/grafana/dashboards
+      foldersFromFilesStructure: false

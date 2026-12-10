@@ -1,0 +1,27 @@
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: true
+    jsonData:
+      timeInterval: "5s"
+      httpMethod: POST
+
+  - name: Postgres Monitoring
+    uid: postgres-monitoring
+    type: postgres
+    access: proxy
+    url: postgres:5432
+    user: $POSTGRES_USER
+    editable: true
+    secureJsonData:
+      password: $POSTGRES_PASSWORD
+    jsonData:
+      database: mlops_monitoring
+      sslmode: disable
+      postgresVersion: 1500

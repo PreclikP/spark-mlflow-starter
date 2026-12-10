@@ -1,0 +1,14 @@
+title = "spark-mlflow-starter gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allow documented template defaults, offline test fixtures, and ignored runtime dirs"
+paths = [
+    '''^\.env\.example$''',
+    '''^tests/''',
+    '''^data/''',
+    '''^logs/''',
+    '''^reports/''',
+]

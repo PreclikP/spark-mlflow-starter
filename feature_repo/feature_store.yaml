@@ -1,0 +1,9 @@
+project: corptech_churn_mlops
+provider: local
+registry: s3://feast-offline/registry/registry.db
+online_store:
+  type: redis
+  connection_string: redis:6379
+offline_store:
+  type: file
+entity_key_serialization_version: 3

@@ -1,0 +1,8 @@
+.git/
+data/
+logs/
+reports/
+.venv/
+.pytest_cache/
+__pycache__/
+notebooks/

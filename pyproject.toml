@@ -1,0 +1,48 @@
+[project]
+name = "spark-mlflow-starter"
+version = "0.1.0"
+description = "Student starter repository for the CorpTech Employee Churn MLOps stack (PySpark, Feast, MLflow, Evidently, Prometheus, Grafana)."
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "pyspark==3.5.5",
+    "numpy>=1.26.4,<2.0.0",
+    "pandas>=2.2.0,<2.3.0",
+    "pyarrow>=17.0.0,<20.0.0",
+    "feast[redis]>=0.46.0,<0.52.0",
+    "mlflow>=2.20.0,<3.0.0",
+    "evidently>=0.7.0,<0.8.0",
+    "lightgbm>=4.5.0",
+    "scikit-learn>=1.5.0",
+    "matplotlib>=3.9.0",
+    "prometheus-client>=0.21.0",
+    "boto3>=1.35.0",
+    "s3fs>=2024.10.0",
+    "psycopg2-binary>=2.9.9",
+    "pyyaml>=6.0.2",
+    "jupyterlab>=4.3.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "ruff>=0.8.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+    "ruff>=0.8.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]
