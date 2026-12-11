@@ -42,7 +42,10 @@ spark-mlflow-starter/
 │   ├── feature_store.yaml        # MinIO S3 offline + Redis online configuration
 │   └── features.py               # TODO (Milestone 1): Entity, FileSource, FeatureView
 ├── scripts/
-│   ├── seed_data.py              # Generates T0/T1/T2 Parquet splits (or converts --from-landing)
+│   ├── download_data.py          # Manifest-driven Cloudflare R2 & SHA-256 dataset downloader
+│   ├── download_data.sh          # macOS / Linux / Git Bash downloader wrapper
+│   ├── download_data.ps1         # Windows PowerShell downloader wrapper
+│   ├── seed_data.py              # Builds T0/T1/T2 Parquets (R2 landing-first or --synthetic)
 │   └── run.ps1                   # Windows PowerShell equivalent of Makefile targets
 ├── src/
 │   ├── common/                   # Shared `Settings` constants and S3A-ready `SparkSession`
@@ -53,6 +56,7 @@ spark-mlflow-starter/
 ├── notebooks/
 │   └── sandbox.ipynb             # Starter notebook for Milestone 2 experimentation
 ├── tests/
+│   ├── test_download_data.py     # Verifies R2 manifest download, SHA-256 & endpoint overrides
 │   ├── test_seed_data.py         # Verifies T0/T1/T2 schemas, split boundaries, and drift injection
 │   └── test_infra_config.py      # Verifies Feast, Prometheus, Grafana provisioning & skeletons
 └── docs/
@@ -65,29 +69,38 @@ spark-mlflow-starter/
 
 ## Quickstart
 
-### 1. Start the Local MLOps Stack
+### 1. Configure Environment & Start the Local MLOps Stack
 ```bash
 cp .env.example .env
+# Fill in R2_ACCOUNT_ID, R2_BUCKET_NAME, R2_PREFIX=course-2026,
+# R2_STUDENT_ACCESS_KEY_ID, and R2_STUDENT_SECRET_ACCESS_KEY in .env
+# (the same Cloudflare R2 credentials used in spark-lakehouse-starter).
 make up          # Windows PowerShell: .\scripts\run.ps1 -Task up
 make ps          # Windows PowerShell: .\scripts\run.ps1 -Task ps
 ```
 
-### 2. Generate the Time-Split Datasets (`T0`, `T1`, `T2`)
-- **Zero-config deterministic CorpTech generator (default):**
+### 2. Download & Seed the Time-Split Datasets (`T0`, `T1`, `T2`)
+- **Primary — Cloudflare R2 dataset (exact same data as `spark-lakehouse-starter`):**
   ```bash
-  make seed-data
-  # PowerShell: .\scripts\run.ps1 -Task seed-data
+  ./scripts/download_data.sh      # Windows PowerShell: .\scripts\download_data.ps1
+  # Or via running stack container: make download-data
+  make seed-data                  # PowerShell: .\scripts\run.ps1 -Task seed-data
   ```
-- **Optional — use real Landing data from `spark-lakehouse-starter`:**
+  *(If `./data/landing` is empty and `R2_*` or `DATASET_DOWNLOAD_URL` is configured in `.env`, `make seed-data` automatically runs the SHA-256-verified R2 download before generating the splits. Use `./scripts/download_data.sh --verify-only` to re-check local checksums without re-downloading.)*
+- **Reuse an existing local landing directory:**
   ```bash
   docker compose exec -T spark-jupyter python scripts/seed_data.py \
     --from-landing /path/to/mounted/landing
   ```
+- **Offline synthetic fallback (no R2 credentials required):**
+  ```bash
+  make seed-data-synthetic        # PowerShell: .\scripts\run.ps1 -Task seed-data-synthetic
+  ```
 
 This writes three Parquet files into `./data/`:
 - `data/raw_T0_train.parquet` — Months 1–6 (`2026-01-01` – `2026-06-30`), includes `churned_within_30d`.
-- `data/raw_T1_prod_normal.parquet` — Month 7 (`2026-07-01` – `2026-07-31`), unlabeled normal production batch.
-- `data/raw_T2_prod_drift.parquet` — Month 8 (`2026-08-01` – `2026-08-31`), unlabeled production batch exhibiting real-world drift & upstream data issues.
+- `data/raw_T1_prod_normal.parquet` — Month 7 (`2026-07-01` – `2026-07-31`, or `2026-07-01` – `2026-07-19` on the 200-day student R2 slice), unlabeled normal production batch.
+- `data/raw_T2_prod_drift.parquet` — Month 8 (`2026-08-01` – `2026-08-31`, derived from `T1` shifted `+31d` when August partitions are absent), unlabeled production batch exhibiting +40% `daily_hours` shift and 15% `NULL` `enps_score`.
 
 ### 3. Complete Milestones 1–4
 1. **Milestone 1 (`feature_repo/features.py` + `src/01_build_features.py`):** Compute rolling 7d/30d PySpark features, apply Feast definitions, materialize to MinIO & Redis, and verify point-in-time joins.
@@ -106,7 +119,7 @@ make lint        # PowerShell: .\scripts\run.ps1 -Task lint
 ## CI & Security Checks
 
 GitHub Actions ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)) runs 5 checks on pushes and pull requests to `main` and `develop`:
-- `lint-and-uv`: `uv lock --check`, `uv sync --frozen --dev`, `ruff check .`, `ruff format --check .`, `bash -n infra/minio/init-buckets.sh`, `docker compose config --quiet`
+- `lint-and-uv`: `uv lock --check`, `uv sync --frozen --dev`, `ruff check .`, `ruff format --check .`, `bash -n infra/minio/init-buckets.sh`, `bash -n scripts/download_data.sh`, `docker compose config --quiet`
 - `unit-tests`: `uv run pytest -v` on Python 3.11 + Java 17
 - `gitleaks`: Git history secret scan
 - `semgrep`: OSS SAST across Python, Dockerfiles, Compose, and secrets

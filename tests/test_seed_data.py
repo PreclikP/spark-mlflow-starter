@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
+from scripts import download_data
 from scripts.seed_data import (
     FEATURE_COLUMNS,
     T0_END,
@@ -21,7 +24,12 @@ from scripts.seed_data import (
 
 
 def test_synthetic_seed_creates_valid_splits_and_drift(tmp_path: Path) -> None:
-    manifest = generate_datasets(output_dir=tmp_path, num_employees=40, seed=42)
+    manifest = generate_datasets(
+        output_dir=tmp_path,
+        synthetic=True,
+        num_employees=40,
+        seed=42,
+    )
 
     t0_path = tmp_path / "raw_T0_train.parquet"
     t1_path = tmp_path / "raw_T1_prod_normal.parquet"
@@ -76,8 +84,8 @@ def test_synthetic_seed_is_deterministic(tmp_path: Path) -> None:
     dir_a = tmp_path / "run_a"
     dir_b = tmp_path / "run_b"
 
-    generate_datasets(output_dir=dir_a, num_employees=25, seed=99)
-    generate_datasets(output_dir=dir_b, num_employees=25, seed=99)
+    generate_datasets(output_dir=dir_a, synthetic=True, num_employees=25, seed=99)
+    generate_datasets(output_dir=dir_b, synthetic=True, num_employees=25, seed=99)
 
     for filename in (
         "raw_T0_train.parquet",
@@ -114,3 +122,86 @@ def test_from_landing_converter_produces_matching_schema_and_drift(
 
     enps_null_ratio = float(df_t2["enps_score"].isna().mean())
     assert 0.12 <= enps_null_ratio <= 0.18
+    assert df_t0["months_since_promotion"].isna().sum() == 0
+    assert df_t0["compa_ratio"].isna().sum() == 0
+
+
+def test_from_landing_handles_empty_last_promotion_date(
+    tmp_path: Path, sample_landing_dir: Path
+) -> None:
+    landing_copy = tmp_path / "landing_missing_promo"
+    shutil.copytree(sample_landing_dir, landing_copy)
+
+    for csv_path in (landing_copy / "employees").glob("date=*/part-*.csv"):
+        df = pd.read_csv(csv_path)
+        df.loc[df["emp_id"] == "EMP_0001", "last_promotion_date"] = ""
+        df.to_csv(csv_path, index=False)
+
+    out_dir = tmp_path / "out"
+    manifest = generate_datasets(output_dir=out_dir, from_landing=landing_copy, seed=42)
+    assert manifest["mode"] == "from_landing"
+
+    df_t0 = pd.read_parquet(out_dir / "raw_T0_train.parquet")
+    assert df_t0["months_since_promotion"].isna().sum() == 0
+    assert (df_t0["months_since_promotion"] >= 0).all()
+
+
+def test_default_seed_uses_existing_local_landing_dir(
+    tmp_path: Path, sample_landing_dir: Path
+) -> None:
+    out_dir = tmp_path / "out"
+    shutil.copytree(sample_landing_dir, out_dir / "landing")
+    manifest = generate_datasets(output_dir=out_dir, env_file=tmp_path / "missing.env", seed=42)
+
+    assert manifest["mode"] == "from_landing"
+    assert (out_dir / "raw_T0_train.parquet").is_file()
+    assert (out_dir / "raw_T1_prod_normal.parquet").is_file()
+    assert (out_dir / "raw_T2_prod_drift.parquet").is_file()
+
+
+def test_default_seed_triggers_r2_download_when_configured(
+    tmp_path: Path, sample_landing_dir: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("R2_ACCOUNT_ID", "acct")
+    monkeypatch.setenv("R2_BUCKET_NAME", "bucket")
+    monkeypatch.setenv("R2_PREFIX", "course-2026")
+    monkeypatch.setenv("R2_STUDENT_ACCESS_KEY_ID", "ak")
+    monkeypatch.setenv("R2_STUDENT_SECRET_ACCESS_KEY", "sk")
+
+    calls: list[list[str]] = []
+
+    def fake_download_main(argv: list[str] | None = None) -> int:
+        assert argv is not None
+        calls.append(argv)
+        dest_idx = argv.index("--dest") + 1
+        dest_dir = Path(argv[dest_idx])
+        shutil.copytree(sample_landing_dir, dest_dir, dirs_exist_ok=True)
+        return 0
+
+    monkeypatch.setattr(download_data, "main", fake_download_main)
+
+    out_dir = tmp_path / "out"
+    manifest = generate_datasets(output_dir=out_dir, env_file=tmp_path / "missing.env", seed=42)
+
+    assert manifest["mode"] == "from_landing"
+    assert len(calls) == 1
+    assert "--dest" in calls[0]
+    assert Path(calls[0][calls[0].index("--dest") + 1]) == out_dir / "landing"
+
+
+def test_default_seed_fails_with_clear_message_when_no_landing_or_r2(
+    tmp_path: Path, monkeypatch
+) -> None:
+    for var in (
+        "R2_ACCOUNT_ID",
+        "R2_BUCKET_NAME",
+        "R2_STUDENT_ACCESS_KEY_ID",
+        "R2_STUDENT_SECRET_ACCESS_KEY",
+        "DATASET_DOWNLOAD_URL",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    with pytest.raises(RuntimeError, match="R2_ACCOUNT_ID") as exc_info:
+        generate_datasets(output_dir=tmp_path, env_file=tmp_path / "missing.env")
+
+    assert "--synthetic" in str(exc_info.value)

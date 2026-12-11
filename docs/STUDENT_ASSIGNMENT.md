@@ -10,15 +10,22 @@ Rather than running one-off notebooks, you will build a 4-stage production MLOps
 
 ## 2. Dataset & Production Time-Splits
 
-Run `make seed-data` (or `.\scripts\run.ps1 -Task seed-data` on Windows) to populate `./data/` with three chronological Parquet snapshots:
+You work on the **exact same 200-day CorpTech dataset** hosted in Cloudflare R2 (`R2_PREFIX=course-2026`) as `spark-lakehouse-starter`:
+
+1. Copy `.env.example` to `.env` and fill in your instructor-provided `R2_ACCOUNT_ID`, `R2_BUCKET_NAME`, `R2_PREFIX=course-2026`, `R2_STUDENT_ACCESS_KEY_ID`, and `R2_STUDENT_SECRET_ACCESS_KEY` (or optional `DATASET_DOWNLOAD_URL`).
+2. Download and SHA-256-verify the landing payload into `./data/landing`:
+   - **macOS / Linux / Git Bash:** `./scripts/download_data.sh` *(or `make download-data`)*
+   - **Windows PowerShell:** `.\scripts\download_data.ps1` *(or `.\scripts\run.ps1 -Task download-data`)*
+   - **Verify without re-downloading:** `./scripts/download_data.sh --verify-only`
+3. Build the chronological Parquet batches via `make seed-data` (or `.\scripts\run.ps1 -Task seed-data`; automatically triggers R2 download if `./data/landing` is empty and `.env` contains `R2_*`):
 
 | File | Date Window | Label Included? | Role in Lifecycle |
 | :--- | :--- | :---: | :--- |
 | `data/raw_T0_train.parquet` | `2026-01-01` – `2026-06-30` (Months 1–6) | Yes (`churned_within_30d`) | Offline feature build, temporal train/val split, reference distribution |
-| `data/raw_T1_prod_normal.parquet` | `2026-07-01` – `2026-07-31` (Month 7) | No | Healthy production scoring batch (stable distribution) |
-| `data/raw_T2_prod_drift.parquet` | `2026-08-01` – `2026-08-31` (Month 8) | No | Degraded production batch simulating real-world shift & upstream breakage |
+| `data/raw_T1_prod_normal.parquet` | `2026-07-01` – `2026-07-31` *(or `07-19` on 200-day R2 slice)* | No | Healthy production scoring batch (stable distribution) |
+| `data/raw_T2_prod_drift.parquet` | `2026-08-01` – `2026-08-31` *(or shifted `+31d` from `T1`)* | No | Degraded production batch simulating real-world shift & upstream breakage |
 
-*(Optional: you can also generate these splits directly from a downloaded `spark-lakehouse-starter/data/landing` directory using `python scripts/seed_data.py --from-landing <path>`.)*
+*(Alternative options: pass `--from-landing <path>` if `./data/landing` lives elsewhere, or run `make seed-data-synthetic` / `.\scripts\run.ps1 -Task seed-data-synthetic` for an offline synthetic demo when R2 credentials are unavailable.)*
 
 ### Input Schema
 

@@ -8,6 +8,9 @@ TODO (Student Deliverable):
    — NEVER use random `train_test_split` on temporal employee data!
 4. Train candidate models explored in `notebooks/sandbox.ipynb` (e.g., Logistic Regression
    baseline vs. LightGBM classifier inside a scikit-learn preprocessing `Pipeline`).
+   Note: The real 200-day Cloudflare R2 dataset has an imbalanced ~1–2% 30-day churn rate,
+   so consider `class_weight="balanced"` / `scale_pos_weight` and decision-threshold tuning
+   for `business_profit_eur`.
 5. Evaluate on the temporal validation set:
    - `roc_auc`
    - `f1`

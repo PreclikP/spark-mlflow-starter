@@ -173,6 +173,12 @@ services:
       MLFLOW_MODEL_NAME: ${MLFLOW_MODEL_NAME:-corptech_employee_churn}
       MLFLOW_CHAMPION_ALIAS: ${MLFLOW_CHAMPION_ALIAS:-champion}
       SPARK_MASTER: local[*]
+      R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
+      R2_BUCKET_NAME: ${R2_BUCKET_NAME:-}
+      R2_PREFIX: ${R2_PREFIX:-course-2026}
+      R2_STUDENT_ACCESS_KEY_ID: ${R2_STUDENT_ACCESS_KEY_ID:-}
+      R2_STUDENT_SECRET_ACCESS_KEY: ${R2_STUDENT_SECRET_ACCESS_KEY:-}
+      DATASET_DOWNLOAD_URL: ${DATASET_DOWNLOAD_URL:-}
     volumes:
       - ./src:/opt/workspace/src
       - ./feature_repo:/opt/workspace/feature_repo
@@ -185,6 +191,7 @@ services:
       - ./docker/spark-jupyter/Dockerfile:/opt/workspace/docker/spark-jupyter/Dockerfile:ro
       - ./docker-compose.yml:/opt/workspace/docker-compose.yml:ro
       - ./Makefile:/opt/workspace/Makefile:ro
+      - ./.env.example:/opt/workspace/.env.example:ro
       - ./pyproject.toml:/opt/workspace/pyproject.toml:ro
       - ./uv.lock:/opt/workspace/uv.lock:ro
     networks:
