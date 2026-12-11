@@ -28,19 +28,100 @@ flowchart LR
 
 ---
 
+
 ## 2. Feast Point-in-Time Join & Leakage Prevention (Milestone 1)
 
-<!-- TODO: Document:
-1. Rolling window definitions (`7d` and `30d` window boundaries in PySpark) and why `rowsBetween` / `rangeBetween` avoids future leakage.
-2. Entity key (`emp_id`), `timestamp_field` (`event_timestamp`), and `created_timestamp_column` configuration in `feature_repo/features.py`.
-3. How `store.get_historical_features()` performs point-in-time joins when training on `T0`.
--->
+### Feature Engineering
+
+The feature engineering pipeline is implemented in
+`src/01_build_features.py` using PySpark Window functions.
+
+Observations are partitioned by `emp_id` and ordered by
+`event_timestamp`. Rolling windows include the current observation
+and previous observations only.
+
+| Feature | Calculation |
+| :--- | :--- |
+| `avg_daily_hours_7d` | Average daily hours over rowsBetween(-6, 0) |
+| `avg_daily_hours_30d` | Average daily hours over rowsBetween(-29, 0) |
+| `overtime_days_7d` | Number of days with daily_hours > 9.0 |
+| `weekend_work_days_30d` | Sum of weekend work indicators |
+| `avg_billable_ratio_30d` | Average billable ratio over 30 observations |
+
+The windows correspond to calendar days when employee observations
+are recorded daily without gaps.
+
+### Feature Store Configuration
 
 - **Offline Store URI:** `s3://feast-offline/features/employee_churn_features.parquet`
 - **Online Store:** Redis (`redis:6379`)
-- **Rolling Features Implemented:** <!-- TODO -->
+- **Entity:** `emp_id`
+- **Feature View:** `employee_churn_features`
+- **Timestamp field:** `event_timestamp`
+- **Created timestamp:** `created_timestamp`
+- **Feature TTL:** 365 days
+- **Registered features:** 18
+
+The engineered feature table is stored as a single Parquet file
+in MinIO. Timestamp columns are converted to UTC.
+The target variable `churned_within_30d` is excluded from
+the offline feature table to prevent accidental target leakage.
+
+### Point-in-Time Join
+
+Feast retrieves historical features using the employee identifier
+and the requested event timestamp. Only observations available
+at or before the requested event timestamp are eligible.
+
+The verification compares retrieved rolling averages against
+independently calculated Pandas rolling averages.
+
+Redis stores the latest materialized feature values for each
+employee.
+
+### Validation Results
+
+The implementation was verified using the Cloudflare R2
+200-day student dataset.
+
+| Validation metric | Result |
+| :--- | :--- |
+| Input observations | 211,051 |
+| Output observations | 211,051 |
+| Offline table columns | 24 |
+| Registered Feast features | 18 |
+| Historical feature retrieval | Passed |
+| Point-in-time verification | Passed |
+| Redis materialization | Passed |
+| Online feature retrieval | Passed |
+| Automated tests | 27/27 passed |
+| Ruff lint and formatting | Passed |
+| End-to-end `make build-features` | Passed |
+
+Example verification for employee `EMP_0001`:
+
+| Event timestamp (UTC) | 7-day average | 30-day average |
+| :--- | ---: | ---: |
+| 2026-01-01 12:00:00 | 9.750 | 9.750 |
+| 2026-01-02 00:00:00 | 9.625 | 9.625 |
+| 2026-06-30 00:00:00 | 5.500 | 5.517 |
+| Latest Redis values | 5.500 | 5.517 |
+
+The matching historical and online values confirm consistency
+for the tested employee.
+
+### Limitations
+
+Row-based windows assume consecutive daily observations.
+Upstream data availability and preprocessing must also be
+considered when evaluating potential temporal leakage.
+
+The current validation confirms the tested rolling-window
+and point-in-time retrieval behavior, but does not independently
+prove the absence of leakage in every upstream input attribute.
 
 ---
+
 
 ## 3. Experiment Comparison & Champion Promotion Policy (Milestone 2)
 
