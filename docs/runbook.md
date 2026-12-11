@@ -90,6 +90,8 @@ make monitor
 
 ## 5. Verification & Troubleshooting
 
+See [**`docs/SANITY_CHECKS.md`**](./SANITY_CHECKS.md) for expected row counts, class balance numbers, Feast/MLflow verification steps, and Grafana drift benchmarks across `T0`, `T1`, and `T2`.
+
 ```bash
 # Run unit tests
 make test

@@ -231,17 +231,21 @@ def download_from_r2(
     )
     print(f"Using manifest s3://{bucket}/{manifest_key}")
     entries = parse_sha256_manifest(manifest_text)
+    manifest_dir = manifest_key.rsplit("/", 1)[0] if "/" in manifest_key else ""
 
     with tempfile.TemporaryDirectory(prefix="lakehouse_r2_") as tmp_dir:
         tmp_root = Path(tmp_dir)
         downloaded_items: list[tuple[str, Path]] = []
 
         for expected_hash, rel_entry in entries:
-            if clean_prefix and rel_entry.startswith(f"{clean_prefix}/"):
+            if manifest_dir and rel_entry.startswith(f"{manifest_dir}/"):
+                object_key = rel_entry
+                local_rel = rel_entry[len(manifest_dir) + 1 :]
+            elif clean_prefix and rel_entry.startswith(f"{clean_prefix}/"):
                 object_key = rel_entry
                 local_rel = rel_entry[len(clean_prefix) + 1 :]
             else:
-                object_key = f"{clean_prefix}/{rel_entry}" if clean_prefix else rel_entry
+                object_key = f"{manifest_dir}/{rel_entry}" if manifest_dir else rel_entry
                 local_rel = rel_entry
 
             local_file = (tmp_root / local_rel).resolve()
@@ -250,7 +254,15 @@ def download_from_r2(
             local_file.parent.mkdir(parents=True, exist_ok=True)
 
             print(f"Downloading s3://{bucket}/{object_key}...")
-            client.download_file(bucket, object_key, str(local_file))
+            try:
+                client.download_file(bucket, object_key, str(local_file))
+            except Exception:
+                fallback_key = f"{clean_prefix}/{rel_entry}" if clean_prefix else rel_entry
+                if manifest_dir == clean_prefix or fallback_key == object_key:
+                    raise
+                object_key = fallback_key
+                print(f"Fallback download s3://{bucket}/{object_key}...")
+                client.download_file(bucket, object_key, str(local_file))
 
             actual_hash = compute_sha256(local_file)
             if actual_hash != expected_hash:

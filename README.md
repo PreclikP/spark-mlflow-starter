@@ -3,6 +3,7 @@
 Student starter repository for the **End-to-End MLOps with Apache Spark, Feast, MLflow, Evidently, Prometheus & Grafana** course project. This project extends the **CorpTech Consulting Employee Churn** domain from [`spark-lakehouse-starter`](https://github.com/smoothgrinder/spark-lakehouse-starter) into a full production ML lifecycle.
 
 - **Assignment Specification:** [`docs/STUDENT_ASSIGNMENT.md`](./docs/STUDENT_ASSIGNMENT.md)
+- **Sanity Checks & Checkpoints:** [`docs/SANITY_CHECKS.md`](./docs/SANITY_CHECKS.md)
 - **Architecture Design Template (Student Deliverable):** [`docs/architecture.md`](./docs/architecture.md)
 - **Operations Runbook (Student Deliverable):** [`docs/runbook.md`](./docs/runbook.md)
 
@@ -60,7 +61,8 @@ spark-mlflow-starter/
 │   ├── test_seed_data.py         # Verifies T0/T1/T2 schemas, split boundaries, and drift injection
 │   └── test_infra_config.py      # Verifies Feast, Prometheus, Grafana provisioning & skeletons
 └── docs/
-    ├── STUDENT_ASSIGNMENT.md
+    ├── STUDENT_ASSIGNMENT.md     # Problem statement, 10-dataset R2 landing table & data dictionary
+    ├── SANITY_CHECKS.md          # Checkpoints & expected numbers for Setup and Milestones 1–4
     ├── architecture.md
     └── runbook.md
 ```

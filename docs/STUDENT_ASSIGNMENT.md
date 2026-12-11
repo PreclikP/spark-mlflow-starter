@@ -27,17 +27,59 @@ You work on the **exact same 200-day CorpTech dataset** hosted in Cloudflare R2 
 
 *(Alternative options: pass `--from-landing <path>` if `./data/landing` lives elsewhere, or run `make seed-data-synthetic` / `.\scripts\run.ps1 -Task seed-data-synthetic` for an offline synthetic demo when R2 credentials are unavailable.)*
 
-### Input Schema
+> **Checkpoint Guide:** After seeding data (and after each milestone), validate your numbers against [**`docs/SANITY_CHECKS.md`**](./SANITY_CHECKS.md).
 
-- **Entity & Timestamp:** `emp_id` (`string`), `event_timestamp` (`timestamp[us, tz=UTC]`)
-- **HR Profile:** `department`, `seniority_level`, `work_mode`, `hourly_rate_eur`, `compa_ratio`, `tenure_years`, `months_since_promotion`, `distance_km`
-- **Timesheet Activity:** `daily_hours`, `is_weekend_work`, `billable_ratio`
-- **Pulse Survey Drivers:** `enps_score` (`0–10`), `work_life_balance`, `compensation_fairness`, `manager_support`, `career_growth` (`1–5`)
-- **Target (`T0` only):** `churned_within_30d` (`0` / `1`)
+### 2.1 Raw Cloudflare R2 Landing Zone (`./data/landing`)
+
+`./scripts/download_data.sh` (or `.\scripts\download_data.ps1`) unpacks the **exact same 10 CorpTech enterprise datasets** used in `spark-lakehouse-starter` (`2026-01-01` – `2026-07-19`, Days 1–200):
+
+| Landing Folder | Format & Partitioning | Files | Used by MLOps `seed_data.py`? | Contents |
+| :--- | :--- | :---: | :---: | :--- |
+| **`employees/`** | CSV (`date=YYYY-MM-DD/part-*.csv`) | `200` | **Yes** | Daily full employee snapshots (`emp_id`, `department`, `seniority_level`, `hourly_rate_eur`, `hire_date`, `last_promotion_date`, `work_mode`, `distance_km`, `is_active`, `termination_date`, `snapshot_date`) |
+| **`timesheets/`** | Parquet (`date=YYYY-MM-DD/part-*.parquet`) | `200` | **Yes** | Daily time entries (`ts_id`, `emp_id`, `project_id`, `work_date`, `hours`) including duplicate `ts_id`s and out-of-range test rows (`hours <= 0` or `> 24`) cleaned during conversion |
+| **`employee_surveys/`** | JSONL (`date=YYYY-MM-DD/part-*.jsonl`) | `16` | **Yes** | Periodic pulse survey waves (`survey_id`, `emp_id`, `submitted_at`, `enps_score`, nested `answers[]` for `Q01`–`Q10`) |
+| **`survey_questions/`** | JSON (`survey_questions.json`) | `1` | Reference | Question metadata (`Q01` eNPS `0–10`; `Q02`–`Q10` Likert `1–5` drivers) |
+| **`clients/`**, **`projects/`**, **`fx_rates/`**, **`invoices/`**, **`expenses/`**, **`crm_events/`** | CSV / JSON / JSONL | `1–200` | No *(Lakehouse)* | Commercial/Finance domains from `spark-lakehouse-starter` (validated by `--verify-only` for full cross-project parity) |
+
+**How `scripts/seed_data.py` transforms Landing data into `T0 / T1 / T2`:**
+1. Keeps active employee daily snapshots (`is_active == true`) and derives `final_term_dt = max(termination_date)` per `emp_id`.
+2. Coerces missing `last_promotion_date` to `hire_date`, computes peer-relative `compa_ratio` within `(snapshot_dt, department, seniority_level)`, and computes `tenure_years` and `months_since_promotion`.
+3. Deduplicates `timesheets` by `ts_id`, filters invalid hours (`0 < hours <= 24`), computes daily `daily_hours` and `billable_ratio` (`project_id IS NOT NULL`), and fills `0.0` on unlogged/weekend days (explaining why mean `daily_hours` across all calendar days is `5.50 h` while median is `7.50 h`).
+4. Joins the most recent pulse survey (`Q01`–`Q05`) backward in time via `merge_asof` with per-employee backfill before Wave 1.
+5. Sets `churned_within_30d = 1` in `T0` when `0 < (final_term_dt - snapshot_dt).days <= 30`; drops target from `T1` and `T2`.
+6. Derives `T2` from `T1` shifted `+31 days` (when August landing drops are absent in the 200-day student slice) and injects **+40% `daily_hours`** covariate shift plus **15% `NULL` `enps_score`** corruption.
+
+### 2.2 Input Data Dictionary (`data/raw_T*.parquet`)
+
+Observed schema & ranges on the real **200-day R2 dataset** (`T0`: `211,051` rows / `1,200` employees; `T1`: `20,781` / `1,099`; `T2`: `20,781` / `1,099`):
+
+| Column | Arrow Type | Real R2 Values / Range (`T0`) | `T1` Mean → `T2` Mean | Role & Operational Notes |
+| :--- | :--- | :--- | :---: | :--- |
+| **`emp_id`** | `string` | `EMP_0001` – `EMP_1200` (`1,200` unique) | `1,099` unique | Feast Entity key (`(emp_id, event_timestamp)` unique per split) |
+| **`event_timestamp`** | `timestamp[us, UTC]` | `T0`: `01-01`–`06-30`; `T1`: `07-01`–`07-19`; `T2`: `08-01`–`08-19` | Chronological UTC | Point-in-time key preventing data leakage |
+| **`department`** | `string` | 6 categories (`Engineering`, `Consulting`, `Data`, `Sales`, `Finance`, `Operations`) | Categorical | Organizational unit (categorical feature) |
+| **`seniority_level`** | `string` | 5 categories (`Junior`, `Mid`, `Senior`, `Lead`, `Principal`) | Categorical | Career band (categorical feature) |
+| **`work_mode`** | `string` | 3 categories (`Hybrid`, `Remote`, `Onsite`) | Categorical | Work arrangement (categorical feature) |
+| **`hourly_rate_eur`** | `float64` | `20.80` – `131.58` *(med `50.79`, mean `53.00`)* | `53.44` → `53.44` | Gross hourly rate in EUR |
+| **`compa_ratio`** | `float64` | `0.66` – `1.66` *(med `1.00`, mean `1.00`)* | `1.00` → `1.00` | `hourly_rate_eur / peer_median(dept, seniority, day)` |
+| **`tenure_years`** | `float64` | `0.12` – `8.48` *(mean `4.18`)* | `4.43` → `4.43` | Years since `hire_date` *(grows with calendar date)* |
+| **`months_since_promotion`** | `float64` | `0.66` – `94.81` *(med `20.93`, mean `26.31`)* | `28.71` → `28.71` | Months since `last_promotion_date` *(grows with calendar date)* |
+| **`distance_km`** | `float64` | `1.50` – `95.00` *(med `10.00`, mean `14.54`)* | `14.29` → `14.29` | Home-to-office commute distance |
+| **`daily_hours`** | `float64` | `0.00` – `13.75` *(med `7.50`, mean `5.50`)* | **`5.28` → `7.40` (`1.40x`)** | Logged daily hours (`0` on non-work days); **+40% shift in `T2`** |
+| **`is_weekend_work`** | `int32` | `0` or `1` *(mean `0.02`)* | `0.02` → `0.02` | `1` when employee logged hours on Sat/Sun |
+| **`billable_ratio`** | `float64` | `0.00` – `1.00` *(med `1.00`, mean `0.60`)* | `0.58` → `0.58` | Share of daily hours billed to client projects |
+| **`enps_score`** | `float64` | `0.0` – `10.0` *(med `5.0`, mean `4.72`)* | `4.88` → `4.88` + **`15% NULL`** | Q01 eNPS score; **3,117 `NULL`s injected in `T2`** (`0` in `T0`/`T1`) |
+| **`work_life_balance`** | `float64` | `1.0` – `5.0` *(med `3.0`, mean `3.08`)* | `3.11` → `3.11` | Q02 Likert survey driver |
+| **`compensation_fairness`** | `float64` | `1.0` – `5.0` *(med `3.0`, mean `3.07`)* | `3.10` → `3.10` | Q03 Likert survey driver |
+| **`manager_support`** | `float64` | `1.0` – `5.0` *(med `3.0`, mean `3.26`)* | `3.27` → `3.27` | Q04 Likert survey driver |
+| **`career_growth`** | `float64` | `1.0` – `5.0` *(med `3.0`, mean `3.11`)* | `3.16` → `3.16` | Q05 Likert survey driver |
+| **`churned_within_30d`** | `int32` | `0` or `1` *(**`1.55%`** positive, `3,262` rows)* | **Absent in `T1` & `T2`** | **`T0` target only** (departure within next 30 days) |
 
 ---
 
 ## 3. Milestones
+
+> Check your outputs after every milestone using the reference benchmarks in [**`docs/SANITY_CHECKS.md`**](./SANITY_CHECKS.md).
 
 ### Milestone 1: Feature Engineering & Feature Store (`feature_repo/features.py`, `src/01_build_features.py`)
 
