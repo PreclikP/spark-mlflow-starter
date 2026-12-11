@@ -147,6 +147,11 @@ def test_docker_compose_and_spark_dockerfile_settings() -> None:
     assert "./uv.lock:/opt/workspace/uv.lock:ro" in volumes
     assert "./.env.example:/opt/workspace/.env.example:ro" in volumes
 
+    mlflow_env = compose_cfg["services"]["mlflow"]["environment"]
+    allowed_hosts = mlflow_env.get("MLFLOW_SERVER_ALLOWED_HOSTS", "")
+    assert "mlflow:5000" in allowed_hosts
+    assert "localhost:5000" in allowed_hosts
+
 
 def test_r2_download_configuration_and_scripts() -> None:
     env_example = (REPO_ROOT / ".env.example").read_text("utf-8")
