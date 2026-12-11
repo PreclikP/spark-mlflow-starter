@@ -182,8 +182,11 @@ services:
       - ./reports:/opt/workspace/reports
       - ./tests:/opt/workspace/tests
       - ./infra:/opt/workspace/infra:ro
+      - ./docker/spark-jupyter/Dockerfile:/opt/workspace/docker/spark-jupyter/Dockerfile:ro
+      - ./docker-compose.yml:/opt/workspace/docker-compose.yml:ro
       - ./Makefile:/opt/workspace/Makefile:ro
       - ./pyproject.toml:/opt/workspace/pyproject.toml:ro
+      - ./uv.lock:/opt/workspace/uv.lock:ro
     networks:
       - mlops-net
     restart: unless-stopped

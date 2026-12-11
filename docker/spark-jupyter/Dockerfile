@@ -53,6 +53,8 @@ RUN groupadd --gid 1000 mlops && \
 
 USER mlops
 
+RUN python -c "import pathlib, site; (pathlib.Path(site.getsitepackages()[0]) / 'corptech_workspace.pth').write_text('/opt/workspace\n')"
+
 EXPOSE 8888 4040
 
 CMD ["jupyter", "lab", "--ip=0.0.0.0", "--port=8888", "--no-browser", "--ServerApp.token=", "--ServerApp.password=", "--ServerApp.root_dir=/opt/workspace"]

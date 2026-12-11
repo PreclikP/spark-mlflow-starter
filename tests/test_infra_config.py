@@ -129,3 +129,19 @@ def test_student_skeletons_raise_not_implemented(module_name: str, kwargs: dict)
     module = importlib.import_module(module_name)
     with pytest.raises(NotImplementedError):
         module.run(**kwargs)
+
+
+def test_docker_compose_and_spark_dockerfile_settings() -> None:
+    dockerfile_text = (REPO_ROOT / "docker" / "spark-jupyter" / "Dockerfile").read_text("utf-8")
+    assert "hadoop-aws-${HADOOP_AWS_VERSION}.jar" in dockerfile_text
+    assert "aws-java-sdk-bundle-${AWS_SDK_VERSION}.jar" in dockerfile_text
+    assert "uv sync --frozen --dev --no-install-project" in dockerfile_text
+    assert "ENV PYTHONPATH=/opt/workspace" in dockerfile_text
+    assert "corptech_workspace.pth" in dockerfile_text
+
+    compose_cfg = yaml.safe_load((REPO_ROOT / "docker-compose.yml").read_text("utf-8"))
+    volumes = compose_cfg["services"]["spark-jupyter"]["volumes"]
+    assert "./notebooks:/opt/workspace/notebooks" in volumes
+    assert "./src:/opt/workspace/src" in volumes
+    assert "./pyproject.toml:/opt/workspace/pyproject.toml:ro" in volumes
+    assert "./uv.lock:/opt/workspace/uv.lock:ro" in volumes
