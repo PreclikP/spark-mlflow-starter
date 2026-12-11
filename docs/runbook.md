@@ -29,7 +29,7 @@
 ## 2. Downloading & Seeding Datasets (`T0`, `T1`, `T2`)
 
 ### Primary: Cloudflare R2 Landing Dataset (same bucket as `spark-lakehouse-starter`)
-1. Populate `R2_ACCOUNT_ID`, `R2_BUCKET_NAME`, `R2_PREFIX=course-2026`, `R2_STUDENT_ACCESS_KEY_ID`, and `R2_STUDENT_SECRET_ACCESS_KEY` in `.env` (or pass `--url` / set `DATASET_DOWNLOAD_URL`).
+1. Populate `R2_ACCOUNT_ID`, `R2_BUCKET_NAME`, `R2_PREFIX=course-2026/archives`, `R2_STUDENT_ACCESS_KEY_ID`, and `R2_STUDENT_SECRET_ACCESS_KEY` in `.env` (or pass `--url` / set `DATASET_DOWNLOAD_URL`).
 2. Download & verify checksums into `./data/landing`:
    ```bash
    ./scripts/download_data.sh
@@ -104,3 +104,150 @@ docker compose logs -f grafana mlflow
 ```
 
 <!-- TODO (Student): Add notes on any port conflicts, Feast S3 registry debugging, or Grafana alert reload steps you encountered. -->
+
+### macOS Port Conflict (MLflow)
+
+On macOS, port 5000 may already be occupied by Control Center
+or AirPlay Receiver.
+
+Check port availability:
+
+```bash
+lsof -nP -iTCP:5000 -sTCP:LISTEN
+lsof -nP -iTCP:5001 -sTCP:LISTEN
+```
+
+If port 5001 is available, set the following value in `.env`:
+
+```dotenv
+MLFLOW_PORT=5001
+```
+
+Restart the stack:
+
+```bash
+make up
+```
+
+MLflow is then available at http://localhost:5001.
+Internal container communication continues to use port 5000.
+
+### Cloudflare R2 Configuration
+
+The verified dataset prefix for the student archive is:
+
+```dotenv
+R2_PREFIX=course-2026/archives
+```
+
+If R2 credentials were added to `.env` after the Spark container
+was created, recreate the container to reload the environment:
+
+```bash
+docker compose up -d --no-deps --force-recreate spark-jupyter
+```
+
+Download and prepare the datasets:
+
+```bash
+make download-data
+make seed-data
+```
+
+Verified results:
+
+| Dataset | Rows |
+| :--- | ---: |
+| T0 train | 211,051 |
+| T1 normal | 20,781 |
+| T2 drift | 20,781 |
+
+The student dataset ends on 2026-07-19. T2 is derived from T1
+by shifting timestamps by 31 days and injecting artificial drift.
+
+Never commit `.env` or Cloudflare R2 credentials.
+
+### Milestone 1 Verification
+
+Run the complete feature engineering pipeline:
+
+```bash
+make build-features
+```
+
+Expected successful output:
+
+- Offline features written to MinIO.
+- Feature table shape: (211051, 24).
+- Feast definitions applied.
+- Redis materialization completed.
+- Historical feature retrieval: OK.
+- Point-in-time verification: OK.
+- Online feature retrieval: OK.
+
+To rebuild offline features without synchronizing Feast:
+
+```bash
+docker compose exec -T spark-jupyter \
+  python src/01_build_features.py --skip-materialize
+```
+
+To synchronize Feast using an existing offline feature table:
+
+```bash
+docker compose exec -T spark-jupyter python - <<'PY'
+from importlib import import_module
+from pathlib import Path
+
+module = import_module("src.01_build_features")
+module.sync_feast(
+    input_path=Path("data/raw_T0_train.parquet"),
+    feast_repo=Path("feature_repo"),
+)
+PY
+```
+
+### Local Resource Configuration
+
+The stack was successfully tested on an Intel MacBook
+with 8 GB of physical RAM using:
+
+- Docker CPU limit: 6
+- Docker memory limit: 5 GiB
+- Docker swap: 2 GiB
+
+Monitor resource consumption during Spark processing:
+
+```bash
+docker stats --no-stream
+```
+
+### Stopping and Restarting the Stack
+
+Stop containers while preserving persistent data:
+
+```bash
+docker compose stop
+```
+
+Restart:
+
+```bash
+make up
+```
+
+Avoid `docker compose down -v` unless persistent Docker
+volumes should intentionally be deleted.
+
+### Automated Quality Checks
+
+```bash
+make test
+make lint
+```
+
+Milestone 1 validation results:
+
+- 27 automated tests passed.
+- Ruff lint passed.
+- All 17 Python files passed formatting checks.
