@@ -200,3 +200,32 @@ def test_create_r2_client_overrides_minio_aws_env_vars(monkeypatch) -> None:
 
     assert client._endpoint.host == "https://acct-123.r2.cloudflarestorage.com"
     assert client.meta.region_name == "auto"
+
+
+def test_download_from_r2_resolves_entries_relative_to_nested_manifest(tmp_path: Path) -> None:
+    zip_path = tmp_path / "landing_dev_days_01_200.zip"
+    zip_bytes = _build_mock_landing_zip(zip_path)
+    zip_sha = compute_sha256(zip_path)
+
+    fake_client = _FakeR2Client(
+        {
+            "course-2026/archives/MANIFEST.sha256": (
+                f"{zip_sha}  landing_dev_days_01_200.zip\n".encode("utf-8")
+            ),
+            "course-2026/archives/landing_dev_days_01_200.zip": zip_bytes,
+        }
+    )
+
+    dest = tmp_path / "landing"
+    download_from_r2(
+        account_id="acct-id",
+        bucket="course-bucket",
+        prefix="course-2026",
+        access_key="ak",
+        secret_key="sk",
+        dest=dest,
+        s3_client=fake_client,
+    )
+    verify_landing_folders(dest)
+    for ds in REQUIRED_DATASETS:
+        assert (dest / ds / "part-000.csv").is_file()
