@@ -1,4 +1,4 @@
-.PHONY: help up down ps logs seed-data feast-apply build-features train infer monitor test lint clean
+.PHONY: help up down ps logs download-data seed-data seed-data-synthetic feast-apply build-features train infer monitor test lint clean
 
 COMPOSE := docker compose
 EXEC := $(COMPOSE) exec -T spark-jupyter
@@ -6,19 +6,21 @@ EXEC := $(COMPOSE) exec -T spark-jupyter
 help:
 	@echo "CorpTech Employee Churn MLOps Stack"
 	@echo ""
-	@echo "  make up              Build & start Docker stack (Jupyter, MinIO, MLflow, Redis, Postgres, Prometheus, Grafana)"
-	@echo "  make down            Stop Docker stack"
-	@echo "  make ps              Show running container status"
-	@echo "  make logs            Follow container logs"
-	@echo "  make seed-data       Generate deterministic T0/T1/T2 Parquet batches into ./data/"
-	@echo "  make feast-apply     Apply Feast definitions in feature_repo/"
-	@echo "  make build-features  Milestone 1: run src/01_build_features.py"
-	@echo "  make train           Milestone 2: run src/02_train_model.py"
-	@echo "  make infer           Milestone 3: run src/03_batch_inference.py on T1 and T2"
-	@echo "  make monitor         Milestone 4: run src/04_drift_monitoring.py on T1 and T2"
-	@echo "  make test            Run pytest suite inside spark-jupyter container"
-	@echo "  make lint            Run ruff check & format check"
-	@echo "  make clean           Remove generated Parquet files and HTML reports"
+	@echo "  make up                   Build & start Docker stack (Jupyter, MinIO, MLflow, Redis, Postgres, Prometheus, Grafana)"
+	@echo "  make down                 Stop Docker stack"
+	@echo "  make ps                   Show running container status"
+	@echo "  make logs                 Follow container logs"
+	@echo "  make download-data        Download & verify CorpTech dataset from Cloudflare R2 into ./data/landing"
+	@echo "  make seed-data            Build T0/T1/T2 Parquets from ./data/landing (auto-downloads from R2 if configured)"
+	@echo "  make seed-data-synthetic  Build offline synthetic T0/T1/T2 Parquets without R2 credentials"
+	@echo "  make feast-apply          Apply Feast definitions in feature_repo/"
+	@echo "  make build-features       Milestone 1: run src/01_build_features.py"
+	@echo "  make train                Milestone 2: run src/02_train_model.py"
+	@echo "  make infer                Milestone 3: run src/03_batch_inference.py on T1 and T2"
+	@echo "  make monitor              Milestone 4: run src/04_drift_monitoring.py on T1 and T2"
+	@echo "  make test                 Run pytest suite inside spark-jupyter container"
+	@echo "  make lint                 Run ruff check & format check"
+	@echo "  make clean                Remove generated Parquet files and HTML reports"
 
 up:
 	$(COMPOSE) up -d --build
@@ -32,8 +34,14 @@ ps:
 logs:
 	$(COMPOSE) logs -f
 
+download-data:
+	$(EXEC) python scripts/download_data.py
+
 seed-data:
 	$(EXEC) python scripts/seed_data.py
+
+seed-data-synthetic:
+	$(EXEC) python scripts/seed_data.py --synthetic
 
 feast-apply:
 	$(EXEC) feast -c feature_repo apply

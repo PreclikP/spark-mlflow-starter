@@ -26,18 +26,30 @@
 
 ---
 
-## 2. Seeding Datasets (`T0`, `T1`, `T2`)
+## 2. Downloading & Seeding Datasets (`T0`, `T1`, `T2`)
 
-### Default Synthetic CorpTech Generator
-```bash
-make seed-data
-# PowerShell: .\scripts\run.ps1 -Task seed-data
-```
+### Primary: Cloudflare R2 Landing Dataset (same bucket as `spark-lakehouse-starter`)
+1. Populate `R2_ACCOUNT_ID`, `R2_BUCKET_NAME`, `R2_PREFIX=course-2026`, `R2_STUDENT_ACCESS_KEY_ID`, and `R2_STUDENT_SECRET_ACCESS_KEY` in `.env` (or pass `--url` / set `DATASET_DOWNLOAD_URL`).
+2. Download & verify checksums into `./data/landing`:
+   ```bash
+   ./scripts/download_data.sh
+   # Windows PowerShell: .\scripts\download_data.ps1
+   # Verify existing files only: ./scripts/download_data.sh --verify-only
+   ```
+3. Build `data/raw_T0_train.parquet`, `data/raw_T1_prod_normal.parquet`, and `data/raw_T2_prod_drift.parquet` (auto-downloads from R2 if `./data/landing` is empty and `.env` is configured):
+   ```bash
+   make seed-data
+   # PowerShell: .\scripts\run.ps1 -Task seed-data
+   ```
 
-### Optional: Converting Real `spark-lakehouse-starter` Landing Data
-If you already downloaded the 200-day dataset into `../spark-lakehouse-starter/data/landing`, mount or pass its path into `scripts/seed_data.py --from-landing`:
+### Optional Fallbacks: Custom Landing Path or Offline Synthetic Demo
 ```bash
+# Convert an already-downloaded landing directory from another path:
 uv run python scripts/seed_data.py --from-landing ../spark-lakehouse-starter/data/landing
+
+# Offline synthetic dataset when Cloudflare R2 credentials are not set:
+make seed-data-synthetic
+# PowerShell: .\scripts\run.ps1 -Task seed-data-synthetic
 ```
 
 ---

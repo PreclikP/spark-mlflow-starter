@@ -66,7 +66,7 @@ services:
     build:
       context: .
       dockerfile: docker/mlflow/Dockerfile
-    image: spark-mlflow-tracking:2.22.5
+    image: spark-mlflow-tracking:3.18.1
     depends_on:
       postgres:
         condition: service_healthy
@@ -84,6 +84,7 @@ services:
       AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minioadmin}
       AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
       AWS_DEFAULT_REGION: us-east-1
+      MLFLOW_SERVER_ALLOWED_HOSTS: "localhost,localhost:5000,127.0.0.1,127.0.0.1:5000,mlflow,mlflow:5000"
     ports:
       - "${MLFLOW_PORT:-5000}:5000"
     healthcheck:
@@ -173,6 +174,12 @@ services:
       MLFLOW_MODEL_NAME: ${MLFLOW_MODEL_NAME:-corptech_employee_churn}
       MLFLOW_CHAMPION_ALIAS: ${MLFLOW_CHAMPION_ALIAS:-champion}
       SPARK_MASTER: local[*]
+      R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
+      R2_BUCKET_NAME: ${R2_BUCKET_NAME:-}
+      R2_PREFIX: ${R2_PREFIX:-course-2026}
+      R2_STUDENT_ACCESS_KEY_ID: ${R2_STUDENT_ACCESS_KEY_ID:-}
+      R2_STUDENT_SECRET_ACCESS_KEY: ${R2_STUDENT_SECRET_ACCESS_KEY:-}
+      DATASET_DOWNLOAD_URL: ${DATASET_DOWNLOAD_URL:-}
     volumes:
       - ./src:/opt/workspace/src
       - ./feature_repo:/opt/workspace/feature_repo
@@ -185,6 +192,7 @@ services:
       - ./docker/spark-jupyter/Dockerfile:/opt/workspace/docker/spark-jupyter/Dockerfile:ro
       - ./docker-compose.yml:/opt/workspace/docker-compose.yml:ro
       - ./Makefile:/opt/workspace/Makefile:ro
+      - ./.env.example:/opt/workspace/.env.example:ro
       - ./pyproject.toml:/opt/workspace/pyproject.toml:ro
       - ./uv.lock:/opt/workspace/uv.lock:ro
     networks:

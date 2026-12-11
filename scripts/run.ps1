@@ -4,7 +4,9 @@ param(
         "up",
         "down",
         "ps",
+        "download-data",
         "seed-data",
+        "seed-data-synthetic",
         "feast-apply",
         "build-features",
         "train",
@@ -23,12 +25,13 @@ $ErrorActionPreference = "Stop"
 switch ($Task) {
     "help" {
         Write-Host "CorpTech Employee Churn MLOps Stack (PowerShell Runner)"
-        Write-Host "Usage: .\scripts\run.ps1 -Task <up|down|ps|seed-data|feast-apply|build-features|train|infer|monitor|test|lint|clean>"
+        Write-Host "Usage: .\scripts\run.ps1 -Task <up|down|ps|download-data|seed-data|seed-data-synthetic|feast-apply|build-features|train|infer|monitor|test|lint|clean>"
         Write-Host "Optional: .\scripts\run.ps1 -Task seed-data -FromLanding ..\spark-lakehouse-starter\data\landing"
     }
     "up" { docker compose up -d --build }
     "down" { docker compose down }
     "ps" { docker compose ps }
+    "download-data" { docker compose exec -T spark-jupyter python scripts/download_data.py }
     "seed-data" {
         if ($FromLanding) {
             docker compose exec -T spark-jupyter python scripts/seed_data.py --from-landing $FromLanding
@@ -36,6 +39,7 @@ switch ($Task) {
             docker compose exec -T spark-jupyter python scripts/seed_data.py
         }
     }
+    "seed-data-synthetic" { docker compose exec -T spark-jupyter python scripts/seed_data.py --synthetic }
     "feast-apply" { docker compose exec -T spark-jupyter feast -c feature_repo apply }
     "build-features" { docker compose exec -T spark-jupyter python src/01_build_features.py }
     "train" { docker compose exec -T spark-jupyter python src/02_train_model.py }

@@ -145,3 +145,44 @@ def test_docker_compose_and_spark_dockerfile_settings() -> None:
     assert "./src:/opt/workspace/src" in volumes
     assert "./pyproject.toml:/opt/workspace/pyproject.toml:ro" in volumes
     assert "./uv.lock:/opt/workspace/uv.lock:ro" in volumes
+    assert "./.env.example:/opt/workspace/.env.example:ro" in volumes
+
+    mlflow_env = compose_cfg["services"]["mlflow"]["environment"]
+    allowed_hosts = mlflow_env.get("MLFLOW_SERVER_ALLOWED_HOSTS", "")
+    assert "mlflow:5000" in allowed_hosts
+    assert "localhost:5000" in allowed_hosts
+
+
+def test_r2_download_configuration_and_scripts() -> None:
+    env_example = (REPO_ROOT / ".env.example").read_text("utf-8")
+    for expected in (
+        "R2_ACCOUNT_ID=",
+        "R2_BUCKET_NAME=",
+        "R2_PREFIX=course-2026",
+        "R2_STUDENT_ACCESS_KEY_ID=",
+        "R2_STUDENT_SECRET_ACCESS_KEY=",
+        "DATASET_DOWNLOAD_URL=",
+    ):
+        assert expected in env_example
+
+    compose_cfg = yaml.safe_load((REPO_ROOT / "docker-compose.yml").read_text("utf-8"))
+    spark_env = compose_cfg["services"]["spark-jupyter"]["environment"]
+    for key in (
+        "R2_ACCOUNT_ID",
+        "R2_BUCKET_NAME",
+        "R2_PREFIX",
+        "R2_STUDENT_ACCESS_KEY_ID",
+        "R2_STUDENT_SECRET_ACCESS_KEY",
+        "DATASET_DOWNLOAD_URL",
+    ):
+        assert key in spark_env
+
+    for script_name in ("download_data.py", "download_data.sh", "download_data.ps1"):
+        assert (REPO_ROOT / "scripts" / script_name).is_file()
+
+    sh_bytes = (REPO_ROOT / "scripts" / "download_data.sh").read_bytes()
+    assert b"\r" not in sh_bytes
+
+    makefile_text = (REPO_ROOT / "Makefile").read_text("utf-8")
+    assert "download-data:" in makefile_text
+    assert "seed-data-synthetic:" in makefile_text

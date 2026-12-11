@@ -40,14 +40,16 @@ jobs:
       - name: Run Ruff format check
         run: uv run ruff format --check .
 
-      - name: Validate MinIO init script syntax
-        run: bash -n infra/minio/init-buckets.sh
+      - name: Validate shell script syntax
+        run: |
+          bash -n infra/minio/init-buckets.sh
+          bash -n scripts/download_data.sh
 
       - name: Validate Docker Compose configuration
         run: docker compose config --quiet
 
   unit-tests:
-    name: Seeder & Infra Tests
+    name: Downloader, Seeder & Infra Tests
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

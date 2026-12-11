@@ -3,14 +3,14 @@ name = "spark-mlflow-starter"
 version = "0.1.0"
 description = "Student starter repository for the CorpTech Employee Churn MLOps stack (PySpark, Feast, MLflow, Evidently, Prometheus, Grafana)."
 readme = "README.md"
-requires-python = ">=3.11,<3.13"
+requires-python = ">=3.11.5,<3.13"
 dependencies = [
     "pyspark==3.5.5",
-    "numpy>=1.26.4,<2.0.0",
-    "pandas>=2.2.0,<2.3.0",
-    "pyarrow>=17.0.0,<20.0.0",
-    "feast[redis]>=0.46.0,<0.52.0",
-    "mlflow>=2.20.0,<3.0.0",
+    "numpy>=2.0.0,<3.0.0",
+    "pandas>=2.2.0,<3.0.0",
+    "pyarrow>=23.0.1",
+    "feast[redis]>=0.67.0",
+    "mlflow>=3.18.0",
     "sqlalchemy>=2.0.0,<2.1.0",
     "evidently>=0.7.0,<0.8.0",
     "lightgbm>=4.5.0",
@@ -22,6 +22,7 @@ dependencies = [
     "psycopg2-binary>=2.9.9",
     "pyyaml>=6.0.2",
     "jupyterlab>=4.3.0",
+    "soupsieve>=4.0.0",
 ]
 
 [project.optional-dependencies]

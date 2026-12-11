@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
-"""Generate or convert time-split CorpTech Employee Churn datasets (T0, T1, T2).
+"""Prepare time-split CorpTech Employee Churn datasets (T0, T1, T2).
 
-Default mode builds a deterministic synthetic dataset inspired by the CorpTech
-Consulting HR, timesheet, and eNPS domains (`spark-lakehouse-starter`):
+Primary mode reads raw `employees`, `timesheets`, and `employee_surveys` partitions
+from the Cloudflare R2 landing zone (`./data/landing`, matching `spark-lakehouse-starter`).
+If `./data/landing` is not yet populated and Cloudflare R2 (`R2_*`) or `DATASET_DOWNLOAD_URL`
+credentials are configured in `.env`/environment, `seed_data.py` automatically downloads and
+SHA-256-verifies the landing dataset via `scripts/download_data.py` before converting it into:
   - `data/raw_T0_train.parquet`       (Months 1-6: 2026-01-01 .. 2026-06-30, labeled)
   - `data/raw_T1_prod_normal.parquet` (Month 7:    2026-07-01 .. 2026-07-31, unlabeled)
   - `data/raw_T2_prod_drift.parquet`  (Month 8:    2026-08-01 .. 2026-08-31, unlabeled + drift)
 
-Optional `--from-landing <path>` mode converts raw `employees`, `timesheets`,
-and `employee_surveys` drops from `spark-lakehouse-starter/data/landing` into
-the exact same Parquet schema.
+Explicit fallback flags:
+  - `--from-landing <path>`: convert an existing local landing directory directly.
+  - `--synthetic`: generate a deterministic synthetic CorpTech panel offline without R2 keys.
 
-In both modes, `T2` embeds two production failure modes for Milestone 4:
+In all modes, `T2` embeds two production failure modes for Milestone 4:
   1. Covariate shift: `daily_hours` shifted by +40%.
   2. Upstream data quality bug: 15% of `enps_score` entries set to NULL.
 """
@@ -19,7 +22,10 @@ In both modes, `T2` embeds two production failure modes for Milestone 4:
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
+import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -321,22 +327,56 @@ def _read_partitioned_surveys(root: Path) -> pd.DataFrame:
     return pd.DataFrame.from_records(records)
 
 
+_SURVEY_DRIVER_COLUMNS = [
+    "emp_id",
+    "survey_date",
+    "enps_score",
+    "work_life_balance",
+    "compensation_fairness",
+    "manager_support",
+    "career_growth",
+]
+
+
+def _import_download_data() -> Any:
+    repo_root = str(Path(__file__).resolve().parent.parent)
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    return importlib.import_module("scripts.download_data")
+
+
+def _has_churn_landing_datasets(landing_dir: Path) -> bool:
+    """Return True if employees CSVs and timesheets Parquets exist under `landing_dir`."""
+    emp_root = landing_dir / "employees"
+    ts_root = landing_dir / "timesheets"
+    has_employees = emp_root.is_dir() and any(emp_root.glob("date=*/part-*.csv"))
+    has_timesheets = ts_root.is_dir() and any(ts_root.glob("date=*/part-*.parquet"))
+    return has_employees and has_timesheets
+
+
+def _has_download_source_configured() -> bool:
+    """Return True when Cloudflare R2 or direct archive download env vars are populated."""
+    keys = (
+        "R2_ACCOUNT_ID",
+        "R2_BUCKET_NAME",
+        "R2_STUDENT_ACCESS_KEY_ID",
+        "R2_STUDENT_SECRET_ACCESS_KEY",
+        "DATASET_DOWNLOAD_URL",
+    )
+    return any(bool(os.getenv(k, "").strip()) for k in keys)
+
+
 def _extract_survey_drivers(surveys_raw: pd.DataFrame) -> pd.DataFrame:
     if surveys_raw.empty:
-        return pd.DataFrame(
-            columns=[
-                "emp_id",
-                "survey_date",
-                "enps_score",
-                "work_life_balance",
-                "compensation_fairness",
-                "manager_support",
-                "career_growth",
-            ]
-        )
+        return pd.DataFrame(columns=_SURVEY_DRIVER_COLUMNS)
 
     dedup = surveys_raw.drop_duplicates(subset=["survey_id"]).copy()
-    dedup["survey_date"] = pd.to_datetime(dedup["submitted_at"], utc=True).dt.normalize()
+    dedup["survey_date"] = pd.to_datetime(
+        dedup["submitted_at"], errors="coerce", utc=True
+    ).dt.normalize()
+    dedup = dedup.dropna(subset=["survey_date"])
+    if dedup.empty:
+        return pd.DataFrame(columns=_SURVEY_DRIVER_COLUMNS)
     enps_vals = pd.to_numeric(dedup["enps_score"], errors="coerce")
     dedup["enps_score"] = enps_vals.where((enps_vals >= 0) & (enps_vals <= 10))
 
@@ -380,14 +420,22 @@ def _build_panel_from_landing(landing_dir: Path, rng: np.random.Generator) -> pd
     timesheets = _read_partitioned_parquet(landing_dir / "timesheets")
     surveys_raw = _read_partitioned_surveys(landing_dir / "employee_surveys")
 
-    employees["snapshot_dt"] = pd.to_datetime(employees["snapshot_date"], utc=True).dt.normalize()
-    employees["hire_dt"] = pd.to_datetime(employees["hire_date"], utc=True).dt.normalize()
-    employees["promo_dt"] = pd.to_datetime(
-        employees["last_promotion_date"], utc=True
+    employees["snapshot_dt"] = pd.to_datetime(
+        employees["snapshot_date"], errors="coerce", utc=True
     ).dt.normalize()
+    employees = employees.dropna(subset=["snapshot_dt"]).copy()
+    employees["hire_dt"] = pd.to_datetime(
+        employees["hire_date"], errors="coerce", utc=True
+    ).dt.normalize()
+    employees["promo_dt"] = (
+        pd.to_datetime(employees["last_promotion_date"], errors="coerce", utc=True)
+        .dt.normalize()
+        .fillna(employees["hire_dt"])
+    )
     employees["term_dt"] = pd.to_datetime(
         employees["termination_date"], errors="coerce", utc=True
     ).dt.normalize()
+    employees["hourly_rate_eur"] = pd.to_numeric(employees["hourly_rate_eur"], errors="coerce")
 
     latest_term = (
         employees.groupby("emp_id", as_index=False)["term_dt"]
@@ -398,15 +446,27 @@ def _build_panel_from_landing(landing_dir: Path, rng: np.random.Generator) -> pd
     active_emp = employees.loc[is_active_mask].copy()
     active_emp = active_emp.merge(latest_term, on="emp_id", how="left")
 
+    overall_rate_median = active_emp["hourly_rate_eur"].median()
+    if pd.notna(overall_rate_median):
+        active_emp["hourly_rate_eur"] = active_emp["hourly_rate_eur"].fillna(overall_rate_median)
     peer_medians = active_emp.groupby(["snapshot_dt", "department", "seniority_level"])[
         "hourly_rate_eur"
     ].transform("median")
-    active_emp["compa_ratio"] = np.round(active_emp["hourly_rate_eur"] / peer_medians, 4)
+    active_emp["compa_ratio"] = np.round(
+        (active_emp["hourly_rate_eur"] / peer_medians.where(peer_medians > 0)).fillna(1.0),
+        4,
+    )
     active_emp["tenure_years"] = np.round(
-        (active_emp["snapshot_dt"] - active_emp["hire_dt"]).dt.days / 365.25, 3
+        ((active_emp["snapshot_dt"] - active_emp["hire_dt"]).dt.days / 365.25)
+        .fillna(0.0)
+        .clip(lower=0.0),
+        3,
     )
     active_emp["months_since_promotion"] = np.round(
-        (active_emp["snapshot_dt"] - active_emp["promo_dt"]).dt.days / 30.44, 2
+        ((active_emp["snapshot_dt"] - active_emp["promo_dt"]).dt.days / 30.44)
+        .fillna(0.0)
+        .clip(lower=0.0),
+        2,
     )
     active_emp["distance_km"] = pd.to_numeric(active_emp["distance_km"], errors="coerce").fillna(
         0.0
@@ -416,7 +476,10 @@ def _build_panel_from_landing(landing_dir: Path, rng: np.random.Generator) -> pd
     ts_clean = timesheets.drop_duplicates(subset=["ts_id"]).copy()
     ts_clean["hours"] = pd.to_numeric(ts_clean["hours"], errors="coerce")
     ts_clean = ts_clean.loc[(ts_clean["hours"] > 0.0) & (ts_clean["hours"] <= 24.0)].copy()
-    ts_clean["work_dt"] = pd.to_datetime(ts_clean["work_date"], utc=True).dt.normalize()
+    ts_clean["work_dt"] = pd.to_datetime(
+        ts_clean["work_date"], errors="coerce", utc=True
+    ).dt.normalize()
+    ts_clean = ts_clean.dropna(subset=["work_dt"])
     ts_clean["billable_hours"] = np.where(ts_clean["project_id"].notna(), ts_clean["hours"], 0.0)
 
     daily_ts = ts_clean.groupby(["emp_id", "work_dt"], as_index=False).agg(
@@ -445,7 +508,7 @@ def _build_panel_from_landing(landing_dir: Path, rng: np.random.Generator) -> pd
     panel["daily_hours"] = panel["daily_hours"].fillna(0.0)
     panel["billable_ratio"] = panel["billable_ratio"].fillna(0.0)
 
-    survey_drivers = _extract_survey_drivers(surveys_raw)
+    survey_drivers = _extract_survey_drivers(surveys_raw).dropna(subset=["survey_date"])
     survey_cols = [
         "enps_score",
         "work_life_balance",
@@ -500,14 +563,59 @@ def _build_panel_from_landing(landing_dir: Path, rng: np.random.Generator) -> pd
 def generate_datasets(
     output_dir: Path,
     from_landing: Path | None = None,
+    *,
+    synthetic: bool = False,
+    env_file: Path = Path(".env"),
     num_employees: int = 600,
     seed: int = 42,
 ) -> dict[str, Any]:
     """Build T0, T1, and T2 Parquet datasets plus `seed_manifest.json`."""
+    if synthetic and from_landing is not None:
+        raise ValueError("Cannot combine --synthetic with --from-landing.")
+
     rng = np.random.default_rng(seed)
 
-    if from_landing is not None:
-        panel = _build_panel_from_landing(from_landing, rng)
+    if synthetic:
+        panel = _generate_synthetic_panel(num_employees=num_employees, seed=seed)
+        t0 = panel.loc[
+            (panel["event_timestamp"] >= pd.Timestamp(T0_START, tz="UTC"))
+            & (panel["event_timestamp"] <= pd.Timestamp(T0_END, tz="UTC"))
+        ].copy()
+        t1 = panel.loc[
+            (panel["event_timestamp"] >= pd.Timestamp(T1_START, tz="UTC"))
+            & (panel["event_timestamp"] <= pd.Timestamp(T1_END, tz="UTC"))
+        ].copy()
+        t2_base = panel.loc[
+            (panel["event_timestamp"] >= pd.Timestamp(T2_START, tz="UTC"))
+            & (panel["event_timestamp"] <= pd.Timestamp(T2_END, tz="UTC"))
+        ].copy()
+    else:
+        resolved_landing = from_landing if from_landing is not None else output_dir / "landing"
+        if from_landing is None and not _has_churn_landing_datasets(resolved_landing):
+            download_data = _import_download_data()
+            download_data.load_dotenv_if_present(env_file)
+            if _has_download_source_configured():
+                rc = download_data.main(
+                    ["--env-file", str(env_file), "--dest", str(resolved_landing)]
+                )
+                if rc != 0:
+                    raise RuntimeError(
+                        "Cloudflare R2 dataset download failed (see stderr output above)."
+                    )
+            else:
+                raise RuntimeError(
+                    f"No landing dataset found at {resolved_landing} and no Cloudflare R2 "
+                    "credentials configured.\n"
+                    "Configure R2_ACCOUNT_ID, R2_BUCKET_NAME, R2_PREFIX, "
+                    "R2_STUDENT_ACCESS_KEY_ID, and R2_STUDENT_SECRET_ACCESS_KEY in .env and run "
+                    "`./scripts/download_data.sh`, `.\\scripts\\download_data.ps1`, or "
+                    "`make download-data`,\n"
+                    "or pass `--from-landing <path>`,\n"
+                    "or pass `--synthetic` (`make seed-data-synthetic`) "
+                    "for an offline synthetic demo."
+                )
+
+        panel = _build_panel_from_landing(resolved_landing, rng)
         t0 = panel.loc[
             (panel["event_timestamp"] >= pd.Timestamp(T0_START, tz="UTC"))
             & (panel["event_timestamp"] <= pd.Timestamp(T0_END, tz="UTC"))
@@ -528,20 +636,6 @@ def generate_datasets(
             )
             t2_base = t1.copy()
             t2_base["event_timestamp"] = t2_base["event_timestamp"] + pd.Timedelta(days=31)
-    else:
-        panel = _generate_synthetic_panel(num_employees=num_employees, seed=seed)
-        t0 = panel.loc[
-            (panel["event_timestamp"] >= pd.Timestamp(T0_START, tz="UTC"))
-            & (panel["event_timestamp"] <= pd.Timestamp(T0_END, tz="UTC"))
-        ].copy()
-        t1 = panel.loc[
-            (panel["event_timestamp"] >= pd.Timestamp(T1_START, tz="UTC"))
-            & (panel["event_timestamp"] <= pd.Timestamp(T1_END, tz="UTC"))
-        ].copy()
-        t2_base = panel.loc[
-            (panel["event_timestamp"] >= pd.Timestamp(T2_START, tz="UTC"))
-            & (panel["event_timestamp"] <= pd.Timestamp(T2_END, tz="UTC"))
-        ].copy()
 
     t1_unlabeled = t1.loc[:, list(FEATURE_COLUMNS)].copy()
     t2_drifted = _inject_t2_drift_and_bug(t2_base.loc[:, list(FEATURE_COLUMNS)].copy(), rng)
@@ -561,7 +655,7 @@ def generate_datasets(
     hours_ratio = (t2_hours_mean / t1_hours_mean) if t1_hours_mean > 0.0 else 0.0
 
     manifest: dict[str, Any] = {
-        "mode": "from_landing" if from_landing is not None else "synthetic",
+        "mode": "synthetic" if synthetic else "from_landing",
         "seed": seed,
         "splits": {
             "T0": {
@@ -621,13 +715,24 @@ def parse_args() -> argparse.Namespace:
         "--from-landing",
         type=Path,
         default=None,
-        help="Optional path to spark-lakehouse-starter data/landing directory.",
+        help="Path to existing landing zone directory (default: <output-dir>/landing).",
+    )
+    parser.add_argument(
+        "--env-file",
+        type=Path,
+        default=Path(".env"),
+        help="Path to .env file with R2_* download credentials (default: .env).",
+    )
+    parser.add_argument(
+        "--synthetic",
+        action="store_true",
+        help="Generate offline synthetic data instead of R2 landing data.",
     )
     parser.add_argument(
         "--num-employees",
         type=int,
         default=600,
-        help="Number of synthetic employees when not using --from-landing (default: 600).",
+        help="Number of synthetic employees when using --synthetic (default: 600).",
     )
     parser.add_argument(
         "--seed",
@@ -643,6 +748,8 @@ def main() -> None:
     manifest = generate_datasets(
         output_dir=args.output_dir,
         from_landing=args.from_landing,
+        synthetic=args.synthetic,
+        env_file=args.env_file,
         num_employees=args.num_employees,
         seed=args.seed,
     )
