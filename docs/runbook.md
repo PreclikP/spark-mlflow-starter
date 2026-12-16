@@ -420,3 +420,115 @@ Verified results:
 - Notebook format and execution passed.
 - Automatic initial promotion verified in an isolated registry entry.
 - Production champion remained unchanged.
+
+### Milestone 3: Batch Inference
+
+Prerequisites:
+
+- Raw T0, T1 and T2 Parquet datasets.
+- Running Spark Jupyter, MLflow and artifact storage.
+- A registered champion model from Milestone 2.
+
+Run inference for both production batches:
+
+```bash
+make infer
+```
+
+On memory-constrained systems, numerical computation
+threads can be limited as follows:
+
+```bash
+docker compose exec -T \
+  -e OMP_NUM_THREADS=2 \
+  -e OPENBLAS_NUM_THREADS=2 \
+  -e MKL_NUM_THREADS=2 \
+  spark-jupyter python -u src/03_batch_inference.py \
+  --input data/raw_T1_prod_normal.parquet \
+  --output data/predictions_T1_normal.parquet \
+  --batch-name T1_normal
+
+docker compose exec -T \
+  -e OMP_NUM_THREADS=2 \
+  -e OPENBLAS_NUM_THREADS=2 \
+  -e MKL_NUM_THREADS=2 \
+  spark-jupyter python -u src/03_batch_inference.py \
+  --input data/raw_T2_prod_drift.parquet \
+  --output data/predictions_T2_drift.parquet \
+  --batch-name T2_drift
+```
+
+The default model URI is obtained from the environment
+configuration. A different registered version can be
+specified using `--model-uri`.
+
+The default historical context is selected from the
+standard input filenames.
+
+For custom batches, preceding Parquet files can be
+provided through repeatable `--history-input` arguments.
+
+### Milestone 3: Expected Results
+
+| Metric | T1_normal | T2_drift |
+| :--- | ---: | ---: |
+| Output rows | 20,781 | 20,781 |
+| Output columns | 30 | 30 |
+| Positive predictions | 774 | 902 |
+| Mean predicted probability | 0.019818 | 0.022277 |
+| Missing eNPS values | 0 | 3,117 |
+| Missing predictions | 0 | 0 |
+
+These values correspond to the verified student dataset
+and local registered LightGBM champion version 1.
+
+Check the generated files:
+
+```bash
+ls -lh data/predictions_*.parquet
+```
+
+The verified files were approximately 562 KiB for
+T1_normal and 650 KiB for T2_drift.
+
+### Milestone 3: Troubleshooting
+
+If the champion cannot be loaded:
+
+1. Verify that MLflow and MinIO are running.
+2. Check that the registered model has a champion alias.
+3. Inspect MLflow logs.
+4. Verify that the model artifacts are still available.
+
+If inference fails because of missing model features,
+inspect the registered signature and input data schema.
+
+Do not remove missing eNPS values from the exported
+dataset to hide data-quality problems.
+
+The fitted model pipeline handles missing numerical
+values while preserving original values for monitoring.
+
+### Milestone 3: Quality Checks
+
+```bash
+make test
+make lint
+```
+
+Verified results:
+
+- 47 automated tests passed.
+- 12 new Milestone 3 tests passed.
+- One obsolete Milestone 3 skeleton test was removed.
+- Ruff lint passed.
+- All 19 files passed formatting checks.
+- Both production inference runs passed.
+- All five rolling features independently verified.
+- Original production rows and input attributes preserved.
+
+Before running Milestone 4, restore monitoring services:
+
+```bash
+docker compose start pushgateway prometheus grafana
+```
