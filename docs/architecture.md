@@ -462,19 +462,235 @@ performed in Milestone 4.
 
 ## 5. Drift Monitoring, Alert Thresholds & Incident Diagnosis (Milestone 4)
 
-<!-- TODO: Document your findings when comparing T0 vs T1_normal and T0 vs T2_drift:
-1. Observed PSI values, drifted feature share, and missing-value ratios for T1 vs T2.
-2. Why `03_batch_inference.py` still succeeds without throwing an exception on T2, yet produces shifted predictions.
-3. Recommended remediation steps (upstream DQ gate, retraining vs fixing upstream pipeline).
--->
+### Monitoring Architecture
 
-| Batch | Dataset Drift Detected | Drifted Features Share | Prediction Drift PSI | `enps_score` Missing Ratio | Mean `daily_hours` | Mean Predicted Churn Prob |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `T1_normal` | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> |
-| `T2_drift` | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> |
+The monitoring pipeline is implemented in
+`src/04_drift_monitoring.py` using Evidently 0.7.23.
 
-### Grafana Dashboard Screenshots
+The pipeline compares production batches against a
+reference dataset, generates interactive HTML reports,
+publishes metrics to Prometheus Pushgateway and stores
+an audit record in PostgreSQL.
 
-<!-- TODO: Save compressed PNG screenshots under `docs/images/` and link them below. -->
-- **Healthy Batch (`T1_normal`):** `<!-- TODO: add screenshot link -->`
-- **Drift & DQ Alert (`T2_drift`):** `<!-- TODO: add screenshot link -->`
+Grafana consumes Prometheus metrics and PostgreSQL
+run history through the provisioned data sources.
+
+### Reference Dataset and Feature Alignment
+
+The scored T0 reference contains 211,051 observations.
+T1 and T2 each contain 20,781 observations.
+
+All three datasets were scored using registered
+LightGBM model version 1.
+
+The pipeline monitors 16 raw input features and
+separately evaluates prediction probability drift.
+
+Identifiers, timestamps, labels and model metadata
+are excluded from the drift feature matrix.
+
+Model names and versions must match when comparing
+scored reference and current datasets.
+
+### Drift Detection Policy
+
+| Metric | Threshold |
+| :--- | :--- |
+| Individual feature PSI | >= 0.10 |
+| Drifted input features share | >= 0.30 |
+| Prediction probability PSI | >= 0.20 |
+| eNPS missing ratio | > 0.05 |
+
+The aggregated dataset drift flag is activated when
+the drifted input feature share reaches 30 percent
+or prediction PSI reaches 0.20.
+
+Prediction drift is measured separately from the
+16-feature input drift share.
+
+Missing-value monitoring is independent of PSI.
+
+### Verified Results
+
+| Metric | T0 vs T1 | T0 vs T2 |
+| :--- | ---: | ---: |
+| Monitored input features | 16 | 16 |
+| Drifted input features | 2 | 3 |
+| Drifted input feature share | 0.1250 | 0.1875 |
+| Maximum feature PSI | 0.705122 | 4.411478 |
+| Daily hours PSI | 0.004312 | 4.411478 |
+| Months since promotion PSI | 0.705122 | 0.705122 |
+| Tenure PSI | 0.233116 | 0.233116 |
+| Prediction PSI | 0.339568 | 0.287599 |
+| Missing eNPS ratio | 0.000000 | 0.149993 |
+| Mean daily hours | 5.282987 | 7.396182 |
+| Mean predicted probability | 0.019818 | 0.022277 |
+| Dataset drift detected | Yes | Yes |
+| eNPS quality alert condition | No | Yes |
+
+### Incident 1: Prediction Drift in T1
+
+The normal production batch exhibits stable daily
+working hours and a low input-feature drift share.
+
+The two drifted features are months_since_promotion
+and tenure_years, consistent with temporal changes
+in employee history.
+
+However, prediction PSI is 0.339568, exceeding
+the configured threshold of 0.20.
+
+Consequently, the aggregated dataset drift flag is
+correctly activated for T1.
+
+This differs from the expected STABLE scenario in
+the starter sanity checks.
+
+Possible explanations include temporal population
+changes, employee composition changes and differences
+between in-sample and later production predictions.
+
+These explanations are hypotheses, not established
+causal findings.
+
+The observed metrics and prescribed thresholds
+were retained without modification.
+
+### Incident 2: Covariate Shift in Daily Hours
+
+T2 contains an artificial increase in working hours.
+
+Mean daily hours increased from 5.282987 in T1
+to 7.396182 in T2, approximately 40 percent.
+
+The daily_hours PSI against T0 is 4.411478,
+indicating a substantial distribution shift.
+
+Recommended response:
+
+1. Investigate upstream timesheet transformations.
+2. Confirm whether the shift reflects actual behavior.
+3. Validate feature distributions and rolling windows.
+4. Evaluate model performance when labels become available.
+5. Retrain only if the investigation justifies it.
+
+### Incident 3: Upstream eNPS Data Quality
+
+T2 contains 3,117 missing eNPS observations,
+approximately 15 percent of the batch.
+
+This exceeds the configured 5 percent alert threshold.
+
+The eNPS PSI remains low because missingness is a
+separate data-quality dimension.
+
+The model can continue scoring through its fitted
+median imputer, while the monitoring layer preserves
+and detects the original missing values.
+
+Recommended response:
+
+1. Inspect upstream survey ingestion.
+2. Validate joins and missing-value handling.
+3. Recover missing survey data where possible.
+4. Re-run inference and monitoring after correction.
+
+### Additional T1 versus T2 Diagnostic
+
+| Metric | T1 vs T2 |
+| :--- | ---: |
+| Daily hours PSI | 2.754621 |
+| eNPS PSI | 0.000111 |
+| Drifted input feature share | 0.0625 |
+| Prediction PSI | 0.008308 |
+| Dataset drift detected | No |
+
+This comparison isolates the artificial T2 changes.
+
+Working hours exhibit substantial covariate drift,
+but prediction distributions remain relatively stable.
+
+The aggregate dataset rule does not activate because
+neither its feature-share threshold nor its prediction
+PSI threshold is exceeded.
+
+This demonstrates a limitation of aggregate alerts:
+a severe shift in one important feature can remain
+below the dataset-level threshold.
+
+A feature-specific critical alert could be considered
+as a future improvement.
+
+The diagnostic comparison is not published to
+Prometheus or PostgreSQL, preserving the official
+T0-based monitoring results.
+
+### Prometheus and PostgreSQL Integration
+
+The pipeline publishes six metric families:
+
+- mlops_data_drift_psi
+- mlops_dataset_drift_share
+- mlops_dataset_drift_detected
+- mlops_prediction_drift_score
+- mlops_missing_value_ratio
+- mlops_mean_predicted_churn_prob
+
+Metrics are grouped by batch under the
+corptech_churn_drift Pushgateway job.
+
+PostgreSQL stores one audit row per monitoring run
+in the drift_runs table of mlops_monitoring.
+
+Both production batches successfully published
+metrics and inserted audit records.
+
+### Grafana Alerting
+
+The provisioned alert rules evaluate:
+
+- Dataset Drift Detected: aggregated drift flag > 0.
+- Upstream eNPS Missing Values Spike: missing ratio > 5%.
+
+The rules use the maximum across retained batch
+metrics, rather than only the newest batch.
+
+Historical batch metrics may therefore keep an
+alert active until the affected metrics are replaced
+or removed.
+
+Prometheus queries confirmed both batch drift flags
+and the 15 percent T2 eNPS missing ratio.
+
+Grafana health checks confirmed database connectivity.
+
+Both provisioned Grafana alert rules were observed in the FIRING state.
+Visual evidence is available in the runbook and docs/images.
+
+### Validation and Limitations
+
+- Both end-to-end monitoring runs passed.
+- Both HTML reports were generated.
+- Prometheus Pushgateway publication passed.
+- Prometheus scraping and queries passed.
+- PostgreSQL persistence passed.
+- Additional diagnostic comparison passed.
+- Automated tests: 64/64 passed.
+- Ruff lint and formatting passed.
+
+The full T0 reference includes training observations
+and is not an independent holdout dataset.
+
+Production labels are unavailable, so monitoring
+cannot establish changes in ROC AUC, F1, business
+profit or actual employee churn.
+
+If an unscored reference is supplied, prediction
+drift is not measured. The exported zero score
+must not be interpreted as evidence of stability.
+
+Monitoring writes to Pushgateway and PostgreSQL
+are separate operations and are not transactional
+across the two services.
+
+---
