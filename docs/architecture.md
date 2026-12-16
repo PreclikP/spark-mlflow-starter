@@ -125,14 +125,172 @@ prove the absence of leakage in every upstream input attribute.
 
 ## 3. Experiment Comparison & Champion Promotion Policy (Milestone 2)
 
-<!-- TODO: Summarize your model comparison from `notebooks/sandbox.ipynb` and your automated promotion rule in `src/02_train_model.py`. -->
+### Historical Training Dataset
 
-| Model | Temporal Split Cutoff | Validation ROC-AUC | Validation F1 | Business Profit (EUR) | Promoted to `@champion`? |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| Logistic Regression (Baseline) | `2026-05-15` | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> |
-| LightGBM (Challenger) | `2026-05-15` | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> |
+The training pipeline is implemented in
+`src/02_train_model.py`. It retrieves historical
+point-in-time features from Feast using the labeled
+entity spine from `data/raw_T0_train.parquet`.
 
-- **Promotion Gate Logic:** <!-- TODO: Describe which metric decides promotion and how MlflowClient handles missing initial @champion -->
+Historical retrieval is performed in batches of
+50 employees to limit intermediate memory consumption.
+
+| Dataset | Observations | Positive labels | Churn rate |
+| :--- | ---: | ---: | ---: |
+| T0 total | 211,051 | 3,262 | 1.55% |
+| Training | 158,434 | 2,246 | 1.42% |
+| Validation | 52,617 | 1,016 | 1.93% |
+
+All 18 registered features were retrieved successfully.
+No missing feature values were observed in T0.
+
+The chronological cutoff is 2026-05-15.
+Training observations precede the cutoff, while
+validation observations occur on or after it.
+
+Employee identifiers, timestamps and target labels
+are excluded from the predictive feature matrix.
+
+### Preprocessing and Candidate Models
+
+Both candidates use a scikit-learn preprocessing pipeline:
+
+- Median imputation for numerical features.
+- Standard scaling for numerical features.
+- Most-frequent imputation for categorical features.
+- One-hot encoding with unknown categories ignored.
+- Balanced class weights to address class imbalance.
+
+Logistic Regression is used as the baseline.
+LightGBM is the challenger, configured with 200
+estimators, a learning rate of 0.05 and 31 leaves.
+
+The random seed is 42.
+
+Decision thresholds are selected by maximizing
+business profit on an internal chronological
+calibration subset of the training data.
+
+The selected threshold is persisted inside the model
+using scikit-learn's FixedThresholdClassifier.
+
+### Experiment Results
+
+| Model | Cutoff | Validation ROC AUC | Validation F1 | Business Profit (EUR) | Champion |
+| :--- | :---: | ---: | ---: | ---: | :---: |
+| Logistic Regression | 2026-05-15 | 0.858398 | 0.148208 | 941,000 | No |
+| LightGBM | 2026-05-15 | 0.809117 | 0.257752 | 1,825,000 | Yes |
+
+| Model | Threshold | TP | FP | FN | TN |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| Logistic Regression | 0.97 | 91 | 121 | 925 | 51,480 |
+| LightGBM | 0.13 | 399 | 1,681 | 617 | 49,920 |
+
+The simulated business profit is calculated as:
+
+Business Profit = TP x EUR 13,000 - FP x EUR 2,000.
+
+Although Logistic Regression achieves a higher ROC AUC,
+LightGBM delivers EUR 884,000 more simulated profit
+and detects more positive churn observations.
+
+LightGBM is therefore selected as the production model.
+
+Repeated training runs and the executed experiment
+notebook produced identical validation metrics.
+
+### MLflow Tracking
+
+The production experiment is:
+
+`corptech-employee-churn`
+
+The notebook uses a separate experiment:
+
+`corptech-employee-churn-sandbox`
+
+Both candidates log:
+
+- Model family and hyperparameters.
+- Training and validation dataset sizes.
+- Feature names and temporal cutoff.
+- Selected decision threshold.
+- ROC AUC, F1 and business profit.
+- Confusion matrix components.
+- Feature importance PNG artifact.
+- Model input/output signature and input example.
+- Serialized preprocessing and classification model.
+
+Logistic Regression feature importance is derived
+from absolute model coefficients. LightGBM uses
+tree-based feature importance.
+
+### Champion Promotion Policy
+
+The primary selection metric is validation business
+profit. ROC AUC breaks ties between new candidates.
+
+If no champion exists, the best candidate is
+registered and assigned the champion alias.
+
+Otherwise, the existing champion is loaded and
+evaluated on the same validation dataset.
+
+A candidate replaces the champion only if its
+business profit is strictly higher. Equal or worse
+candidates do not change the production alias.
+
+The selected model is registered as:
+
+- Model name: `corptech_employee_churn`
+- Registered version: 1 in the verified local registry
+- Model family: LightGBM
+- Alias: `champion`
+- Production URI: `models:/corptech_employee_churn@champion`
+
+The production alias and model deserialization were
+verified successfully.
+
+The repeated end-to-end training run retained the
+existing champion because the new candidate achieved
+the same business profit.
+
+Initial automatic registration was also verified
+using an isolated temporary registered model.
+
+### Validation and Limitations
+
+- End-to-end training pipeline: passed.
+- Historical Feast retrieval: passed.
+- Experiment notebook execution: passed.
+- Champion registration and loading: passed.
+- Automated champion retention: passed.
+- Isolated initial automatic promotion: passed.
+- Automated test suite: 36/36 passed.
+- Ruff lint and formatting: passed.
+
+Business profit is calculated per observation and
+represents a simulated economic utility, not realized
+company revenue. Repeated observations of the same
+employee may overstate the actual economic benefit.
+
+The prescribed timestamp cutoff does not independently
+guarantee that all 30-day target labels were observable
+at training time. Production deployment should verify
+label maturity and consider a purged temporal split.
+
+The validation dataset is used for model selection;
+an additional untouched temporal test dataset would
+be required for an independent generalization estimate.
+
+Class-weighted model probabilities should not be
+assumed to be calibrated probabilities of actual churn.
+
+Cloudpickle model artifacts must only be loaded
+from trusted sources.
+
+The notebook imports the reusable training functions
+without modifying the production champion alias.
 
 ---
 

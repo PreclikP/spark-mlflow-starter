@@ -80,7 +80,7 @@ make monitor
 | :--- | :--- | :--- |
 | JupyterLab | `http://localhost:8888` | Token disabled (local dev) |
 | Spark UI *(active job)* | `http://localhost:4040` | — |
-| MLflow UI | `http://localhost:5000` | — |
+| MLflow UI | `http://localhost:5000` (or `http://localhost:5001` with port override) | — |
 | MinIO Console | `http://localhost:9001` | `minioadmin` / `minioadmin` |
 | Prometheus | `http://localhost:9090` | — |
 | Pushgateway | `http://localhost:9091` | — |
@@ -251,3 +251,172 @@ Milestone 1 validation results:
 - 27 automated tests passed.
 - Ruff lint passed.
 - All 17 Python files passed formatting checks.
+
+### Milestone 2: Model Training and Registration
+
+Complete Milestone 1 before training:
+
+```bash
+make build-features
+make train
+```
+
+If the existing Feast features and registry are intact,
+rebuilding Milestone 1 is not necessary.
+
+Expected training dataset:
+
+- Historical observations: 211,051.
+- Registered features: 18.
+- Training observations: 158,434.
+- Validation observations: 52,617.
+- Temporal cutoff: 2026-05-15.
+
+Expected validation results for the verified student dataset:
+
+| Model | ROC AUC | F1 | Business Profit (EUR) |
+| :--- | ---: | ---: | ---: |
+| Logistic Regression | 0.858398 | 0.148208 | 941,000 |
+| LightGBM | 0.809117 | 0.257752 | 1,825,000 |
+
+The training pipeline registers the best candidate
+when no champion exists. An existing champion is
+replaced only when the new candidate improves
+validation business profit.
+
+### Milestone 2: Low-Memory Training
+
+On the tested Intel MacBook with 8 GB of physical RAM,
+Docker had approximately 4.783 GiB available.
+
+During the initial training run, both models and their
+artifacts were saved successfully, but an MLflow worker
+terminated during model registration.
+
+The client reported:
+
+`RemoteDisconnected: Remote end closed connection without response`
+
+The MLflow container remained healthy and its restart
+count was zero. The exact cause was not confirmed,
+although memory pressure was suspected.
+
+Temporarily stop monitoring services and limit
+numerical computation threads:
+
+```bash
+docker compose stop grafana prometheus pushgateway
+
+docker compose exec -T \
+  -e OMP_NUM_THREADS=2 \
+  -e OPENBLAS_NUM_THREADS=2 \
+  -e MKL_NUM_THREADS=2 \
+  spark-jupyter python -u src/02_train_model.py
+```
+
+This configuration was used successfully for the
+subsequent complete training run and notebook execution.
+
+Inspect the MLflow logs and resource consumption
+if registration fails:
+
+```bash
+docker compose ps -a
+docker compose logs --tail=100 mlflow
+docker compose logs --tail=50 postgres
+docker stats --no-stream
+```
+
+If both candidate models have already been logged,
+their existing MLflow model URIs can be used to
+recover registration without retraining.
+
+Verify existing registered versions and aliases
+before performing manual recovery.
+
+Do not overwrite an existing champion without
+comparing its validation metrics.
+
+Restore monitoring services before Milestone 4:
+
+```bash
+docker compose start pushgateway prometheus grafana
+```
+
+### Milestone 2: Experiment Notebook
+
+Open `notebooks/sandbox.ipynb` in JupyterLab or execute
+it from the terminal:
+
+```bash
+docker compose exec -T \
+  -e OMP_NUM_THREADS=2 \
+  -e OPENBLAS_NUM_THREADS=2 \
+  -e MKL_NUM_THREADS=2 \
+  spark-jupyter jupyter nbconvert \
+  --to notebook \
+  --execute \
+  --ExecutePreprocessor.timeout=1800 \
+  --output-dir=/tmp \
+  --output=m2_sandbox_executed \
+  notebooks/sandbox.ipynb
+```
+
+Notebook experiments are logged separately and do not
+change the production champion.
+
+The executed notebook is stored under `/tmp` to
+avoid committing generated notebook outputs.
+
+### Milestone 2: Verify the Production Champion
+
+```bash
+docker compose exec -T spark-jupyter python - <<'PYMODEL'
+import mlflow
+import mlflow.sklearn
+from mlflow import MlflowClient
+from src.common.config import Settings
+
+settings = Settings.from_env()
+mlflow.set_tracking_uri(settings.mlflow_tracking_uri)
+
+client = MlflowClient()
+
+version = client.get_model_version_by_alias(
+    settings.mlflow_model_name,
+    settings.mlflow_champion_alias,
+)
+
+uri = (
+    f"models:/{settings.mlflow_model_name}"
+    f"@{settings.mlflow_champion_alias}"
+)
+
+model = mlflow.sklearn.load_model(uri)
+
+print("Champion version:", version.version)
+print("Model URI:", uri)
+print("Model type:", type(model).__name__)
+PYMODEL
+```
+
+The registered model was successfully loaded as a
+FixedThresholdClassifier containing the preprocessing
+pipeline, LightGBM classifier and decision threshold.
+
+### Milestone 2: Quality Checks
+
+```bash
+make test
+make lint
+```
+
+Verified results:
+
+- 36 automated tests passed.
+- 10 new Milestone 2 tests passed.
+- Ruff lint passed.
+- All 18 Python files passed formatting checks.
+- Notebook format and execution passed.
+- Automatic initial promotion verified in an isolated registry entry.
+- Production champion remained unchanged.
