@@ -532,3 +532,189 @@ Before running Milestone 4, restore monitoring services:
 ```bash
 docker compose start pushgateway prometheus grafana
 ```
+
+### Milestone 4: Drift Monitoring
+
+Start all monitoring services:
+
+```bash
+docker compose start pushgateway prometheus grafana
+```
+
+The standard inference command now generates the
+scored T0 reference and both production batches.
+
+```bash
+make infer
+make monitor
+```
+
+Windows equivalents:
+
+```powershell
+.\scripts\run.ps1 -Task infer
+.\scripts\run.ps1 -Task monitor
+```
+
+The Windows runner uses the same reference and
+production paths as the Makefile.
+
+Expected generated files:
+
+- data/predictions_T0_reference.parquet
+- data/predictions_T1_normal.parquet
+- data/predictions_T2_drift.parquet
+- reports/drift_T1_normal.html
+- reports/drift_T2_drift.html
+
+The supplementary T1 versus T2 diagnostic report
+was generated separately and is not published to
+the monitoring sinks.
+
+### Milestone 4: Monitoring Services
+
+- Grafana: http://localhost:3000
+- Grafana dashboard: http://localhost:3000/d/corptech-churn-drift
+- Grafana alerting: http://localhost:3000/alerting/list
+- Prometheus: http://localhost:9090
+- Pushgateway: http://localhost:9091
+
+Check monitoring health:
+
+```bash
+curl -fsS http://localhost:3000/api/health
+curl -fsS http://localhost:9090/-/healthy
+curl -fsS http://localhost:9091/-/healthy
+```
+
+Query Prometheus:
+
+```bash
+curl -fsSG http://localhost:9090/api/v1/query \
+  --data-urlencode 'query=mlops_dataset_drift_detected'
+```
+
+Inspect PostgreSQL history:
+
+```bash
+docker compose exec -T postgres psql \
+  -U mlops \
+  -d mlops_monitoring \
+  -c "SELECT * FROM drift_runs ORDER BY evaluated_at DESC;"
+```
+
+### Milestone 4: Incident Diagnosis
+
+T1 triggers the aggregate drift rule because
+prediction PSI exceeds 0.20.
+
+T2 triggers the aggregate drift rule and the eNPS
+quality alert condition.
+
+The artificial daily-hours shift is substantial,
+with PSI approximately 4.4115 against T0.
+
+Missing eNPS values must be investigated independently
+from feature distribution drift.
+
+A drift alert does not by itself establish reduced
+model accuracy or justify automatic retraining.
+
+Investigate the upstream source, validate the data,
+and evaluate predictive performance when labels
+become available.
+
+### Milestone 4: Troubleshooting
+
+If Grafana panels have no data:
+
+1. Verify Prometheus and Pushgateway are running.
+2. Verify the monitoring script published metrics.
+3. Inspect the Prometheus scrape targets.
+4. Check Grafana data source connectivity.
+5. Confirm the dashboard time range.
+
+If the scored reference is missing, execute
+`make infer` before `make monitor`.
+
+If the scored datasets contain different registered
+model versions, regenerate all three using the
+same champion version.
+
+### Final Quality Checks
+
+```bash
+make test
+make lint
+git diff --check
+```
+
+Verified local results:
+
+- 64 automated tests passed.
+- 18 Milestone 4 test cases passed.
+- All 20 Python and notebook files passed formatting.
+- Ruff lint passed.
+- T0, T1 and T2 inference passed.
+- Both production monitoring runs passed.
+- Prometheus queries and PostgreSQL persistence passed.
+
+The PowerShell runner was updated for parity with
+the Makefile, but was not executed on Windows.
+
+Generated datasets, local model artifacts and HTML
+reports remain excluded from Git.
+
+### Verified Monitoring Evidence
+
+The following screenshots were captured during the
+successful local execution on December 16, 2026.
+
+#### Grafana Dashboard
+
+![Grafana monitoring dashboard](images/grafana-dashboard.png)
+
+Both production batches display DRIFT ALERT because
+their prediction PSI exceeds the configured threshold.
+
+The dashboard also displays feature drift shares,
+prediction PSI, eNPS missing ratios and PostgreSQL
+monitoring history.
+
+#### Grafana Alerting
+
+![Grafana firing alerts](images/grafana-alerts.png)
+
+Both provisioned alert rules were observed in the
+FIRING state.
+
+#### Evidently T2 Dataset Summary
+
+![Evidently dataset summary](images/evidently-t2-summary.png)
+
+Three of sixteen monitored input features exhibited
+drift, representing 18.75 percent.
+
+The input-feature share remains below the 30 percent
+threshold. The separate prediction drift condition
+activates the combined monitoring alert.
+
+#### Evidently Feature Drift
+
+![Evidently feature PSI](images/evidently-t2-feature-psi.png)
+
+Daily working hours exhibited the strongest
+distribution shift, with PSI approximately 4.4115.
+
+#### Evidently Data Quality and Prediction Drift
+
+![Evidently data quality](images/evidently-t2-quality-prediction.png)
+
+The T2 batch contains 3,117 missing eNPS values
+and prediction PSI approximately 0.288.
+
+Evidently reported 14 successful checks and six
+failed data-monitoring checks, with zero errors.
+
+The failed checks represent detected production
+data issues, not software execution failures.

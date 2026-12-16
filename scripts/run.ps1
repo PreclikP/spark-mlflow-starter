@@ -45,25 +45,34 @@ switch ($Task) {
     "train" { docker compose exec -T spark-jupyter python src/02_train_model.py }
     "infer" {
         docker compose exec -T spark-jupyter python src/03_batch_inference.py `
+            --input data/raw_T0_train.parquet `
+            --output data/predictions_T0_reference.parquet `
+            --batch-name T0_reference
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        docker compose exec -T spark-jupyter python src/03_batch_inference.py `
             --input data/raw_T1_prod_normal.parquet `
             --output data/predictions_T1_normal.parquet `
             --batch-name T1_normal
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         docker compose exec -T spark-jupyter python src/03_batch_inference.py `
             --input data/raw_T2_prod_drift.parquet `
             --output data/predictions_T2_drift.parquet `
             --batch-name T2_drift
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
     "monitor" {
         docker compose exec -T spark-jupyter python src/04_drift_monitoring.py `
-            --reference data/raw_T0_train.parquet `
+            --reference data/predictions_T0_reference.parquet `
             --current data/predictions_T1_normal.parquet `
             --batch-name T1_normal `
             --html-report reports/drift_T1_normal.html
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         docker compose exec -T spark-jupyter python src/04_drift_monitoring.py `
-            --reference data/raw_T0_train.parquet `
+            --reference data/predictions_T0_reference.parquet `
             --current data/predictions_T2_drift.parquet `
             --batch-name T2_drift `
             --html-report reports/drift_T2_drift.html
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
     "test" { docker compose exec -T spark-jupyter pytest -v }
     "lint" {
