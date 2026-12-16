@@ -294,7 +294,173 @@ without modifying the production champion alias.
 
 ---
 
-## 4. Drift Monitoring, Alert Thresholds & Incident Diagnosis (Milestones 3–4)
+## 4. Decoupled Batch Inference (Milestone 3)
+
+### Inference Architecture
+
+The batch inference pipeline is implemented in
+`src/03_batch_inference.py`.
+
+The script is independent of `src/02_train_model.py`
+and does not contain model-specific training
+hyperparameters or hardcoded model artifact paths.
+
+The production model is loaded from the MLflow Registry:
+
+`models:/corptech_employee_churn@champion`
+
+The alias is resolved to a concrete registered model
+version before loading the model and its signature.
+
+Both verified production batches used model version 1.
+
+### Feature Engineering and Historical Context
+
+The inference pipeline reuses the PySpark rolling
+feature implementation from Milestone 1.
+
+The following historical datasets are included:
+
+| Production batch | Historical context |
+| :--- | :--- |
+| T1_normal | T0 |
+| T2_drift | T0 and T1_normal |
+
+Historical observations are restricted to timestamps
+preceding the current production batch.
+
+Rolling features are calculated per employee using
+the current and preceding observations only.
+
+Only current-batch observations are exported.
+
+All five rolling features were independently
+recalculated using Pandas and compared against
+the PySpark outputs.
+
+All 207,810 rolling feature values across 41,562
+production observations matched within the specified
+numerical tolerance.
+
+### Model Input Contract
+
+Input feature names and ordering are obtained from
+the registered MLflow model signature.
+
+The verified champion requires 18 predictive features.
+
+Numerical inputs are converted to float64 and
+categorical inputs preserve missing values.
+
+Employee identifiers, timestamps and target labels
+are excluded from the predictive feature matrix.
+
+Missing features and duplicate employee timestamps
+are rejected explicitly.
+
+### Prediction and Data Quality
+
+The registered model contains its preprocessing
+pipeline, classifier and optimized decision threshold.
+
+The inference script uses predict and predict_proba
+without retraining or redefining the threshold.
+
+Missing eNPS values are handled by the model's
+fitted numerical imputer.
+
+Original monitored attributes, including missing
+values, are preserved in the exported dataset.
+
+This allows downstream monitoring to detect upstream
+data-quality problems even when inference succeeds.
+
+### Verified Production Results
+
+| Metric | T1_normal | T2_drift |
+| :--- | ---: | ---: |
+| Input observations | 20,781 | 20,781 |
+| Output observations | 20,781 | 20,781 |
+| Model features | 18 | 18 |
+| Output columns | 30 | 30 |
+| Registered model version | 1 | 1 |
+| Missing eNPS values | 0 | 3,117 |
+| eNPS missing ratio | 0.00% | 15.00% |
+| Mean daily hours | 5.282987 | 7.396182 |
+| Mean predicted probability | 0.019818 | 0.022277 |
+| Median predicted probability | 0.002031 | 0.002164 |
+| Positive predictions | 774 | 902 |
+| Positive prediction rate | 3.72% | 4.34% |
+| Missing predictions | 0 | 0 |
+
+The drifted batch produced 128 additional positive
+predictions, an increase of approximately 16.54%.
+
+Mean predicted probability increased by approximately
+12.41% relative to the normal batch.
+
+### Output Data Contract
+
+The prediction files are:
+
+- `data/predictions_T1_normal.parquet`
+- `data/predictions_T2_drift.parquet`
+
+The output preserves the original 18 input columns
+and adds five engineered rolling features and seven
+prediction and model metadata columns.
+
+| Column | Description |
+| :--- | :--- |
+| prediction | Binary prediction, int32 |
+| prediction_proba | Positive-class probability, float64 |
+| batch_name | Logical production batch identifier |
+| model_uri | Requested MLflow Registry URI |
+| model_name | Registered model name |
+| model_version | Concrete registered model version |
+| resolved_model_uri | Version-specific model URI |
+
+All predictions were binary and all probabilities
+were finite and within the interval [0, 1].
+
+Original input rows and monitored feature values
+were preserved.
+
+### Validation and Limitations
+
+- End-to-end T1 inference: passed.
+- End-to-end T2 inference: passed.
+- Model signature alignment: passed.
+- Independent rolling feature verification: passed.
+- Original input preservation: passed.
+- Missing eNPS handling: passed.
+- Automated tests: 47/47 passed.
+- Ruff lint and formatting: passed.
+
+T2 is an artificially shifted and modified copy of T1.
+For this implementation it is treated as a subsequent
+production batch with T0 and T1 as historical context.
+
+The rolling windows are observation-based rather than
+strict calendar-day windows. Missing calendar days
+are not artificially generated.
+
+Custom batch files require explicit history inputs
+when preceding observations are needed.
+
+The loader supports the registered scikit-learn
+binary classifier interface used by the M2 candidates.
+
+Production labels are unavailable. Differences in
+prediction distributions therefore do not establish
+a change in actual churn or predictive accuracy.
+
+Formal drift detection and incident diagnosis are
+performed in Milestone 4.
+
+---
+
+## 5. Drift Monitoring, Alert Thresholds & Incident Diagnosis (Milestone 4)
 
 <!-- TODO: Document your findings when comparing T0 vs T1_normal and T0 vs T2_drift:
 1. Observed PSI values, drifted feature share, and missing-value ratios for T1 vs T2.
